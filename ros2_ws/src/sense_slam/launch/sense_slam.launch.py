@@ -1,0 +1,183 @@
+import os
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def _include(package, launch_file, launch_arguments=None):
+    path = os.path.join(
+        get_package_share_directory(package), "launch", launch_file
+    )
+    return IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(path),
+        launch_arguments=(launch_arguments or {}).items(),
+    )
+
+
+def _find_project_root(package_share):
+    configured_root = os.environ.get("SENSE_PROJECT_ROOT")
+    if configured_root:
+        return Path(configured_root).expanduser()
+
+    share_path = Path(package_share)
+    for candidate in (share_path, *share_path.parents):
+        if (candidate / "ros2_ws").is_dir():
+            return candidate
+
+    # Fallback for the standard deployment path when the package was installed
+    # outside the project workspace.
+    return Path.home() / "project" / "SENSE"
+
+
+def generate_launch_description():
+    slam_share = get_package_share_directory("sense_slam")
+    project_root = _find_project_root(slam_share)
+    ekf_config = os.path.join(slam_share, "config", "ekf.yaml")
+
+    camera_params = LaunchConfiguration("camera_params_file")
+    chassis_port = LaunchConfiguration("port")
+    database_path = LaunchConfiguration("database_path")
+    camera_x = LaunchConfiguration("camera_x")
+    camera_y = LaunchConfiguration("camera_y")
+    camera_z = LaunchConfiguration("camera_z")
+    camera_roll = LaunchConfiguration("camera_roll")
+    camera_pitch = LaunchConfiguration("camera_pitch")
+    camera_yaw = LaunchConfiguration("camera_yaw")
+
+    robot_description = _include(
+        "robot_description",
+        "robot_description.launch.py",
+        {
+            "camera_x": camera_x,
+            "camera_y": camera_y,
+            "camera_z": camera_z,
+            "camera_roll": camera_roll,
+            "camera_pitch": camera_pitch,
+            "camera_yaw": camera_yaw,
+        },
+    )
+    camera_driver = _include(
+        "astra_camera_driver",
+        "astra_camera.launch.py",
+        {"params_file": camera_params},
+    )
+    chassis_driver = _include(
+        "chassis_driver",
+        "chassis_driver.launch.py",
+        {"port": chassis_port, "odom_topic": "/wheel/odom"},
+    )
+
+    ekf = Node(
+        package="robot_localization",
+        executable="ekf_node",
+        name="ekf_filter_node",
+        output="screen",
+        parameters=[ekf_config],
+        remappings=[("odometry/filtered", "/odometry/filtered")],
+    )
+
+    visual_odometry = Node(
+        package="rtabmap_odom",
+        executable="rgbd_odometry",
+        name="rgbd_odometry",
+        output="screen",
+        parameters=[
+            {
+                "frame_id": "base_link",
+                "odom_frame_id": "odom",
+                "publish_tf": False,
+                "subscribe_rgb": True,
+                "subscribe_depth": True,
+                "subscribe_rgbd": False,
+                "approx_sync": True,
+                "queue_size": 30,
+                "wait_for_transform": 0.2,
+                "Odom/Strategy": "0",
+                "Odom/GuessMotion": "true",
+            }
+        ],
+        remappings=[
+            ("rgb/image", "/camera/color/image_raw"),
+            ("depth/image", "/camera/depth/image_raw"),
+            ("rgb/camera_info", "/camera/color/camera_info"),
+            ("odom", "/visual/odom"),
+        ],
+    )
+
+    rtabmap = Node(
+        package="rtabmap_slam",
+        executable="rtabmap",
+        name="rtabmap",
+        output="screen",
+        parameters=[
+            {
+                "frame_id": "base_link",
+                "map_frame_id": "map",
+                "odom_frame_id": "odom",
+                "publish_tf": True,
+                "subscribe_rgb": True,
+                "subscribe_depth": True,
+                "subscribe_rgbd": False,
+                "subscribe_odom": True,
+                "approx_sync": True,
+                "queue_size": 30,
+                "wait_for_transform": 0.2,
+                "database_path": database_path,
+                "Mem/IncrementalMemory": "true",
+                "Grid/FromDepth": "true",
+                "Grid/3D": "false",
+                "Grid/CellSize": "0.05",
+                "Grid/RangeMax": "4.0",
+                "Rtabmap/DetectionRate": "1.0",
+            }
+        ],
+        remappings=[
+            ("rgb/image", "/camera/color/image_raw"),
+            ("depth/image", "/camera/depth/image_raw"),
+            ("rgb/camera_info", "/camera/color/camera_info"),
+            ("odom", "/odometry/filtered"),
+        ],
+    )
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "port",
+                default_value=(
+                    "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00"
+                ),
+                description="Serial device connected to the STM32 chassis",
+            ),
+            DeclareLaunchArgument(
+                "camera_params_file",
+                default_value=os.path.join(
+                    get_package_share_directory("astra_camera_driver"),
+                    "config",
+                    "astra_camera.yaml",
+                ),
+                description="Astra camera parameters and calibration",
+            ),
+            DeclareLaunchArgument(
+                "database_path",
+                default_value=str(project_root / "sense_slam.db"),
+                description="RTAB-Map database path; defaults to the SENSE project root",
+            ),
+            DeclareLaunchArgument("camera_x", default_value="0.0"),
+            DeclareLaunchArgument("camera_y", default_value="0.0"),
+            DeclareLaunchArgument("camera_z", default_value="0.20"),
+            DeclareLaunchArgument("camera_roll", default_value="0.0"),
+            DeclareLaunchArgument("camera_pitch", default_value="0.0"),
+            DeclareLaunchArgument("camera_yaw", default_value="0.0"),
+            robot_description,
+            camera_driver,
+            chassis_driver,
+            ekf,
+            visual_odometry,
+            rtabmap,
+        ]
+    )

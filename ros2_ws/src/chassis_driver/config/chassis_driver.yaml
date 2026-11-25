@@ -33,4 +33,5 @@ chassis_driver:
 
     # Zero marks IMU covariance as unknown until it has been measured.
     imu_acceleration_variance_m2ps4: 0.0
-    imu_angular_velocity_variance_rad2ps2: 0.0
+    # Initial commissioning value; measure gyro noise while stationary and tune.
+    imu_angular_velocity_variance_rad2ps2: 0.01

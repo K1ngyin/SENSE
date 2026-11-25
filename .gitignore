@@ -32,4 +32,8 @@ ENV/
 camera/.sdk_cache/
 camera/openni_depth_capture
 
+# RTAB-Map database and SQLite sidecar files
+/sense_slam.db
+/sense_slam.db-*
+
 .vscode/

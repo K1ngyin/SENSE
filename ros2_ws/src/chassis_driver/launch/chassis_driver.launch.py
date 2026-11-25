@@ -19,12 +19,23 @@ def generate_launch_description():
                 ),
                 description="Serial device connected to the STM32 chassis",
             ),
+            DeclareLaunchArgument(
+                "odom_topic",
+                default_value="/odom",
+                description="Wheel odometry topic (use /wheel/odom with sense_slam)",
+            ),
             Node(
                 package="chassis_driver",
                 executable="chassis_driver",
                 name="chassis_driver",
                 output="screen",
-                parameters=[config_path, {"port": LaunchConfiguration("port")}],
+                parameters=[
+                    config_path,
+                    {
+                        "port": LaunchConfiguration("port"),
+                        "odom_topic": LaunchConfiguration("odom_topic"),
+                    },
+                ],
             )
         ]
     )

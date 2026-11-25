@@ -20,6 +20,8 @@ ros2 launch chassis_driver chassis_driver.launch.py
 ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0
 ```
 
+`odom_topic` 默认是 `/odom`。SLAM 融合启动文件会将它覆盖为 `/wheel/odom`，把底盘反馈保留为 EKF 输入，并由 EKF 单独发布融合里程计及 `odom -> base_link` TF。
+
 确保运行用户有串口设备访问权限。串口监视脚本运行时应先停止它，避免两个进程争用同一串口。
 
 ## 发布话题
