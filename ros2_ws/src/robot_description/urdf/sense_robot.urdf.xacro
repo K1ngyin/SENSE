@@ -1,0 +1,72 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="sense_robot">
+  <!--
+    Planar navigation convention:
+      base_link: X forward, Y left, Z up. Its origin is the robot center
+      projected onto the ground plane, so camera_z is an above-ground height.
+
+    The chassis manual describes the IMU feedback axes as X right, Y forward,
+    Z up. The default -90 degree yaw maps that frame to base_link. Verify the
+    firmware's final output axes with live data before relying on IMU fusion.
+
+    The camera is not installed yet. camera_z=0.20 m and zero mount angles are
+    provisional launch defaults; replace them with measurements after mounting.
+  -->
+  <xacro:arg name="imu_x" default="0.0"/>
+  <xacro:arg name="imu_y" default="0.0"/>
+  <xacro:arg name="imu_z" default="0.0"/>
+  <xacro:arg name="imu_roll" default="0.0"/>
+  <xacro:arg name="imu_pitch" default="0.0"/>
+  <xacro:arg name="imu_yaw" default="-1.57079632679"/>
+
+  <xacro:arg name="camera_x" default="0.0"/>
+  <xacro:arg name="camera_y" default="0.0"/>
+  <xacro:arg name="camera_z" default="0.20"/>
+  <xacro:arg name="camera_roll" default="0.0"/>
+  <xacro:arg name="camera_pitch" default="0.0"/>
+  <xacro:arg name="camera_yaw" default="0.0"/>
+
+  <link name="base_link"/>
+
+  <link name="imu_link"/>
+  <joint name="base_to_imu" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin
+      xyz="$(arg imu_x) $(arg imu_y) $(arg imu_z)"
+      rpy="$(arg imu_roll) $(arg imu_pitch) $(arg imu_yaw)"/>
+  </joint>
+
+  <link name="camera_link"/>
+  <joint name="base_to_camera" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin
+      xyz="$(arg camera_x) $(arg camera_y) $(arg camera_z)"
+      rpy="$(arg camera_roll) $(arg camera_pitch) $(arg camera_yaw)"/>
+  </joint>
+
+  <!-- REP-103 optical axes: X right, Y down, Z forward. -->
+  <link name="camera_color_optical_frame"/>
+  <joint name="camera_to_color_optical" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_color_optical_frame"/>
+    <origin xyz="0 0 0" rpy="-1.57079632679 0 -1.57079632679"/>
+  </joint>
+
+  <!--
+    Astra factory extrinsic: point_rgb = R_depth_to_rgb * point_depth
+                            + t_depth_to_rgb.
+    Parent=color and child=depth uses this same transform direction.
+    SDK translation [25.037195206, 0.174582317, 3.701352119] mm
+    converted to meters. RPY is the equivalent of depth_to_rgb_R_row_major.
+  -->
+  <link name="camera_depth_optical_frame"/>
+  <joint name="color_to_depth_optical" type="fixed">
+    <parent link="camera_color_optical_frame"/>
+    <child link="camera_depth_optical_frame"/>
+    <origin
+      xyz="0.025037195206 0.000174582317 0.003701352119"
+      rpy="-0.001586661977 -0.003240479632 -0.012025180882"/>
+  </joint>
+</robot>

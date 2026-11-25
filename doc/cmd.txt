@@ -13,4 +13,5 @@ git push server 本地分支名
 ## 远程仓库同步命令
 git reset --hard
 
+## 关机
 sudo poweroff

@@ -65,7 +65,7 @@ ros2 topic echo /camera/depth/camera_info --once
 
 `config/astra_camera.yaml` 已包含从 `camera/camera_calibration.txt` 读取的 Astra 640×480 标定参数。节点使用 `color_camera_matrix`、`depth_camera_matrix`（按行展开的 3×3 K 矩阵）和对应的 `*_distortion_coefficients`（`[k1, k2, p1, p2, k3]`）填充 ROS `CameraInfo` 的 K、D、R、P 字段。
 
-文件中的 `depth_to_color_rotation` 和 `depth_to_color_translation_sdk_units` 是 Depth → RGB 外参。平移保留 SDK 原始单位；节点将它们作为 ROS 参数提供，但目前不发布 TF。若改用独立的 ROS 相机标定文件，也可将 `color_camera_info_url` 和 `depth_camera_info_url` 设置为其 URL，例如：
+文件中的 `depth_to_color_rotation` 和 `depth_to_color_translation_sdk_units` 是 Depth → RGB 外参。本项目使用的 Orbbec OpenNI SDK 中，`OBCameraParams.r2l_t` 平移单位为毫米，因此 YAML 中原始值仍按毫米保存。相机驱动将它们作为 ROS 参数提供，但不发布 TF；`robot_description` 将平移换算为米并发布 `camera_color_optical_frame → camera_depth_optical_frame` 固定 TF。若改用独立的 ROS 相机标定文件，也可将 `color_camera_info_url` 和 `depth_camera_info_url` 设置为其 URL，例如：
 
 ```yaml
 color_camera_info_url: "file:///home/ucas/camera_calibration/color.yaml"
