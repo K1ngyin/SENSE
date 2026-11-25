@@ -2,6 +2,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -30,7 +31,9 @@ def generate_launch_description():
         for name in _POSE_ARGUMENTS
         for item in (f" {name}:=", LaunchConfiguration(name))
     ]
-    robot_description = Command(["xacro ", xacro_file, *xacro_arguments])
+    robot_description = ParameterValue(
+        Command(["xacro ", xacro_file, *xacro_arguments]), value_type=str
+    )
 
     return LaunchDescription(
         [
