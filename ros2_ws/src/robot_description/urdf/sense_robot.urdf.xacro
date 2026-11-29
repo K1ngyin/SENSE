@@ -26,7 +26,48 @@
   <xacro:arg name="camera_pitch" default="0.0"/>
   <xacro:arg name="camera_yaw" default="0.0"/>
 
-  <link name="base_link"/>
+  <link name="base_link">
+    <!-- Approximate display-only geometry; measure the chassis before using it for planning. -->
+    <visual>
+      <origin xyz="0 0 0.105"/>
+      <geometry>
+        <box size="0.36 0.28 0.035"/>
+      </geometry>
+      <material name="chassis_silver">
+        <color rgba="0.72 0.76 0.80 1.0"/>
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.14 0.18 0.065" rpy="1.57079632679 0 0"/>
+      <geometry>
+        <cylinder radius="0.065" length="0.04"/>
+      </geometry>
+      <material name="wheel_dark">
+        <color rgba="0.12 0.14 0.16 1.0"/>
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.14 -0.18 0.065" rpy="1.57079632679 0 0"/>
+      <geometry>
+        <cylinder radius="0.065" length="0.04"/>
+      </geometry>
+      <material name="wheel_dark"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.14 0.18 0.065" rpy="1.57079632679 0 0"/>
+      <geometry>
+        <cylinder radius="0.065" length="0.04"/>
+      </geometry>
+      <material name="wheel_dark"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.14 -0.18 0.065" rpy="1.57079632679 0 0"/>
+      <geometry>
+        <cylinder radius="0.065" length="0.04"/>
+      </geometry>
+      <material name="wheel_dark"/>
+    </visual>
+  </link>
 
   <link name="imu_link"/>
   <joint name="base_to_imu" type="fixed">
