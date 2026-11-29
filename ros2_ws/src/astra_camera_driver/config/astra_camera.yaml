@@ -1,6 +1,6 @@
 astra_camera_node:
   ros__parameters:
-    video_device: "/dev/video0"
+    video_device: "/dev/video1"
     width: 640
     height: 480
     fps: 30.0

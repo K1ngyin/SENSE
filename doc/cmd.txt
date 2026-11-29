@@ -15,3 +15,6 @@ git reset --hard
 
 ## 关机
 sudo poweroff
+
+## 连接远程VNC桌面
+100.84.21.48:1

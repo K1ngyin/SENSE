@@ -1,34 +1,36 @@
 # sense_slam
 
-SENSE 小车的 RGB-D 视觉里程计、轮速计与 IMU 融合，以及 RTAB-Map 建图启动包。
+SENSE 小车的 RGB-D SLAM 启动包。启动文件会一起拉起相机、底盘、机器人固定 TF、robot_localization EKF、RTAB-Map RGB-D 视觉里程计和 RTAB-Map 建图节点。
 
-## 数据流
+## 数据流与坐标系
 
 ```text
-Astra 彩色图 + 对齐深度图 + CameraInfo -> RGB-D 视觉里程计 --+
-                                                               |
-STM32 轮速计 -> /wheel/odom ----------------------------------+-> EKF
-STM32 IMU 陀螺仪 Z 轴 -> /imu/data_raw ------------------------+   |
-                                                                   +-> /odometry/filtered -> RTAB-Map
-Astra RGB-D ---------------------------------------------------------------> RTAB-Map
+/camera/color/image_raw ─┐
+/camera/depth/image_raw ──┼─> rgbd_odometry ─> /visual/odom ─┐
+/camera/color/camera_info┘                                  │
+/wheel/odom ────────────────────────────────────────────────┼─> EKF ─> /odometry/filtered
+/imu/data_raw (角速度 Z) ───────────────────────────────────┘                  │
+                                                                                v
+RGB-D + /odometry/filtered ───────────────────────────────────────────────> RTAB-Map
+                                                                                │
+                                                           地图话题 + map -> odom TF
 ```
 
-EKF 是 `odom -> base_link` 的唯一发布者。RTAB-Map 发布 `map -> odom`，
-`robot_state_publisher` 发布传感器固定 TF。底盘驱动积分得到的轮速计位姿不参与融合；
-EKF 只使用轮速计前向速度和角速度，避免重复积分同一组编码器数据。平面机器人使用
-IMU Z 轴陀螺仪角速度估计航向。完成加速度计偏置、协方差、轴向和重力补偿标定前，
-暂不融合加速度数据。
+EKF 配置在 `config/ekf.yaml`：轮速计提供前向速度和角速度，RGB-D 视觉里程计提供平面位置与航向，IMU 提供 Z 轴角速度。EKF 发布融合里程计 `/odometry/filtered` 和 `odom -> base_link` TF；RTAB-Map 使用 RGB-D 与融合里程计进行建图，并发布 `map -> odom` TF。IMU 没有直接作为 RTAB-Map 的传感器输入。
 
-## 安装依赖
+固定坐标系由 `robot_state_publisher` 发布，关系大致如下：
 
-在 Ubuntu 22.04 / ROS 2 Humble 上安装：
-
-```bash
-sudo apt update
-sudo apt install -y ros-humble-robot-localization ros-humble-rtabmap-ros
+```text
+map -> odom -> base_link
+                    ├── imu_link
+                    └── camera_link -> camera_color_optical_frame -> camera_depth_optical_frame
 ```
 
-按照相机驱动和底盘驱动 README 安装其余依赖，然后构建工作区：
+相机安装位姿默认是临时值：`camera_x/y/roll/pitch/yaw=0`，`camera_z=0.20` 米。安装相机后，请测量外参并通过启动参数更新。
+
+## 环境与构建
+
+项目使用 ROS 2 Humble。请在 Ubuntu 22.04 / 小车计算板上，从 SENSE 项目根目录构建：
 
 ```bash
 cd ~/project/SENSE/ros2_ws
@@ -38,215 +40,100 @@ colcon build --packages-up-to sense_slam
 source install/setup.bash
 ```
 
-## 启动
+`--packages-up-to` 会同时构建工作区内 `sense_slam` 的依赖包。相机驱动还要求按照 [`astra_camera_driver`](../astra_camera_driver/README.md) 的说明安装 OpenNI2 SDK 和系统依赖，并确保当前用户有相机及底盘串口的访问权限。
 
-启动文件会运行机器人描述、Astra 相机驱动、底盘驱动、EKF、RGB-D 视觉里程计和
-RTAB-Map：
+每个新终端都要加载 ROS 环境和工作区：
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/project/SENSE/ros2_ws/install/setup.bash
+```
+
+## 启动建图
+
+确认小车串口设备路径与启动参数相符，然后运行：
 
 ```bash
 ros2 launch sense_slam sense_slam.launch.py
 ```
 
-可覆盖串口路径、相机安装外参和数据库位置：
+启动文件默认使用串口 `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00`，并将 RTAB-Map 数据库写入项目根目录 `sense_slam.db`。串口设备不同时可覆盖 `port`：
+
+```bash
+ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
+```
+
+可选启动参数：
+
+| 参数 | 默认值 | 说明 |
+|---|---:|---|
+| `port` | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00` | STM32 底盘串口设备 |
+| `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
+| `database_path` | 项目根目录下的 `sense_slam.db` | RTAB-Map 数据库；指定其他路径可保留多份地图 |
+| `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.20` | 相机相对 `base_link` 的位置，单位米 |
+| `camera_roll`, `camera_pitch`, `camera_yaw` | `0.0` | 相机相对 `base_link` 的姿态，单位弧度 |
+
+例如指定串口、独立数据库和相机安装位姿：
 
 ```bash
 ros2 launch sense_slam sense_slam.launch.py \
   port:=/dev/ttyUSB0 \
-  camera_x:=0.10 camera_y:=0.00 camera_z:=0.24 \
-  database_path:=/home/robot/project/SENSE/sense_slam.db
+  database_path:=/home/ucas/maps/test_mapping.db \
+  camera_x:=0.10 camera_y:=0.0 camera_z:=0.25 \
+  camera_roll:=0.0 camera_pitch:=0.0 camera_yaw:=0.0
 ```
 
-默认数据库为项目根目录下的 `sense_slam.db`。启动文件会从已安装的 ROS 包路径定位
-SENSE 项目根目录；也可通过 `SENSE_PROJECT_ROOT` 环境变量指定项目根目录。数据库和
-SQLite 临时文件已加入仓库 `.gitignore`。每张独立地图建议使用单独的数据库路径。
+停止建图请在启动终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话；若要开始独立的新地图，请为 `database_path` 指定一个新文件名。
 
-该启动文件已包含相机、底盘和机器人描述，不要再单独启动这些 launch 文件。启动后
-先让小车保持静止，再在光线充足、纹理较丰富的区域低速绕行，确认视觉跟踪和 TF 正常
-后再正式建图。
+## 检查节点和话题
 
-## 话题与坐标系
-
-| 话题 / TF | 来源 | 用途 |
-|---|---|---|
-| `/camera/color/image_raw` | Astra 驱动 | 视觉里程计和回环检测 |
-| `/camera/depth/image_raw` | Astra 驱动 | RGB-D 里程计和占据栅格 |
-| `/camera/color/camera_info` | Astra 驱动 | RGB-D 投影内参 |
-| `/wheel/odom` | 底盘驱动 | EKF 前向速度和角速度输入 |
-| `/imu/data_raw` | 底盘驱动 | EKF 航向角速度输入 |
-| `/visual/odom` | RTAB-Map RGB-D 里程计 | EKF 平面位姿输入 |
-| `/odometry/filtered` | `robot_localization` | 融合里程计及 `odom -> base_link` TF |
-| `/map` | RTAB-Map | 二维占据地图 |
-| `map -> odom` | RTAB-Map | 经回环修正的全局变换 |
-
-RGB-D 里程计和 EKF 使用同一个 `odom` 局部坐标系。RGB-D 里程计关闭 TF 发布，确保
-`odom -> base_link` 只有 EKF 一个发布者。
-
-Astra 图像和 CameraInfo 使用 ROS 2 `SensorDataQoS`（Best Effort）发布。RTAB-Map Humble 的 `qos` 和 `qos_camera_info` 参数中，`1` 表示 Reliable、`2` 表示 Best Effort。`sense_slam.launch.py` 将两者设为 `2`，以匹配相机发布端；否则节点虽能发现话题但收不到消息。部署到其他 RTAB-Map 版本时，应通过 `ros2 topic info -v` 核对端点可靠性和订阅者数量，并按该版本的参数枚举调整。确认 `/camera/color/image_raw`、`/camera/depth/image_raw` 和 `/camera/color/camera_info` 上每个 RTAB-Map 订阅端都与发布端可靠性兼容后，才算通过图像通信检查。启动文件使用 `sync_queue_size` 配置近似时间同步队列。
-
-## 实车调试
-
-底盘驱动当前会积分轮速计反馈生成轮速计位姿。EKF 配置只使用轮速计的 `linear.x` 和
-`angular.z`，以及 RGB-D 视觉里程计的平面位姿和 IMU 的 `angular_velocity.z`。
-
-`chassis_driver.yaml` 中的 `imu_angular_velocity_variance_rad2ps2` 已设置一个初始值，
-使陀螺仪数据不会被标记为不可用。应在小车静止时测量陀螺仪噪声并调整该值。逆时针转动
-小车，确认 IMU 坐标变换和角速度符号符合 ROS REP-103，即逆时针角速度为正。相机相对
-底盘的外参目前是临时值，应替换为实测值。IMU 协方差或相机外参不准确都会使融合轨迹和
-地图变形。
-
-## 完整通信验证
-
-以下命令面向 Ubuntu 22.04 / ROS 2 Humble。在终端 A 启动整套节点：
-
-```bash
-cd ~/project/SENSE/ros2_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-ros2 launch sense_slam sense_slam.launch.py
-```
-
-保持终端 A 运行，在终端 B 加载同一个 ROS 环境。若使用多个终端或多台主机，确认它们
-使用相同的 `ROS_DOMAIN_ID`，并且没有被不同的 DDS 网络配置隔离：
-
-```bash
-cd ~/project/SENSE/ros2_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}"
-```
-
-### 1. 节点和话题是否存在
-
-节点列表应包含相机、底盘、EKF、视觉里程计、RTAB-Map 和机器人状态发布器：
+另开一个已加载工作区环境的终端：
 
 ```bash
 ros2 node list
-ros2 node info /astra_camera_node
-ros2 node info /chassis_driver
-ros2 node info /ekf_filter_node
-ros2 node info /rgbd_odometry
-ros2 node info /rtabmap
-ros2 node info /robot_state_publisher
-```
-
-查看实际发现的话题及类型。关键类型应分别为 `Image`、`CameraInfo`、`Odometry`、
-`Imu`、`OccupancyGrid`：
-
-```bash
 ros2 topic list -t
-ros2 topic type /camera/color/image_raw
-ros2 topic type /camera/depth/image_raw
-ros2 topic type /camera/color/camera_info
-ros2 topic type /wheel/odom
-ros2 topic type /imu/data_raw
-ros2 topic type /visual/odom
-ros2 topic type /odometry/filtered
-ros2 topic type /map
-```
-
-### 2. 检查端点 QoS
-
-逐一查看图像、CameraInfo、里程计和 IMU 的发布端与订阅端 QoS：
-
-```bash
-ros2 topic info -v /camera/color/image_raw
-ros2 topic info -v /camera/depth/image_raw
-ros2 topic info -v /camera/color/camera_info
-ros2 topic info -v /wheel/odom
-ros2 topic info -v /imu/data_raw
-ros2 topic info -v /visual/odom
-ros2 topic info -v /odometry/filtered
-```
-
-在相机三个话题的详细输出中，确认 RTAB-Map 和 `rgbd_odometry` 的订阅端都能与
-Best Effort 发布端匹配，并确认订阅者数量大于零。若看到 reliability 不兼容警告，
-按已安装 `rtabmap_ros` 版本支持的参数枚举调整 launch 中 `qos` 和
-`qos_camera_info`，重启后再次运行 `ros2 topic info -v`。只检查话题名或节点列表
-不足以证明消息已传递。
-
-也可查看节点实际加载的 QoS 参数（如果当前版本公开这些参数）：
-
-```bash
-ros2 param get /rgbd_odometry qos
-ros2 param get /rgbd_odometry qos_camera_info
-ros2 param get /rtabmap qos
-ros2 param get /rtabmap qos_camera_info
-```
-
-### 3. 检查消息是否持续到达
-
-分别运行以下命令观察频率。图像和传感器频率应持续大于零；`/visual/odom` 和
-`/odometry/filtered` 有持续输出，才说明里程计链路正在工作：
-
-```bash
 ros2 topic hz /camera/color/image_raw
 ros2 topic hz /camera/depth/image_raw
-ros2 topic hz /camera/color/camera_info
-ros2 topic hz /wheel/odom
-ros2 topic hz /imu/data_raw
-ros2 topic hz /visual/odom
-ros2 topic hz /odometry/filtered
+ros2 topic echo /odometry/filtered --once
+ros2 run tf2_ros tf2_echo map base_link
 ```
 
-`ros2 topic hz` 会持续运行；每条命令在单独终端执行，或观察一段时间后按 `Ctrl+C`。
-检查消息字段、frame ID、时间戳和 CameraInfo 标定值：
+主要数据话题：
+
+| 话题 | 类型 | 来源/用途 |
+|---|---|---|
+| `/camera/color/image_raw` | `sensor_msgs/msg/Image` | Astra RGB 图像 |
+| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` | Astra 深度图像 |
+| `/camera/color/camera_info` | `sensor_msgs/msg/CameraInfo` | RGB 相机内参，供视觉里程计和 RTAB-Map 使用 |
+| `/wheel/odom` | `nav_msgs/msg/Odometry` | 底盘轮速计原始里程计 |
+| `/imu/data_raw` | `sensor_msgs/msg/Imu` | 底盘 IMU 原始数据 |
+| `/visual/odom` | `nav_msgs/msg/Odometry` | RTAB-Map RGB-D 视觉里程计 |
+| `/odometry/filtered` | `nav_msgs/msg/Odometry` | EKF 融合里程计，输入 RTAB-Map |
+| `/map` 等 RTAB-Map 地图话题 | 以 `ros2 topic list -t` 为准 | 占据栅格/点云地图，具体名称依 RTAB-Map 版本与配置而定 |
+
+若没有地图更新，先确认相机图像和 `/odometry/filtered` 正常发布，并检查启动终端的 TF、同步和传感器错误。
+
+## RViz2 可视化
+
+在建图节点保持运行时，另开终端并加载环境。若尚未安装 RViz2：
 
 ```bash
-ros2 topic echo --once /camera/color/image_raw --field header
-ros2 topic echo --once /camera/depth/image_raw --field header
-ros2 topic echo --once /camera/color/camera_info
-ros2 topic echo --once /wheel/odom
-ros2 topic echo --once /imu/data_raw
-ros2 topic echo --once /visual/odom
-ros2 topic echo --once /odometry/filtered
+sudo apt install ros-humble-rviz2
 ```
 
-相机标定信息中的 `k[0]` 应为非零焦距；图像 `frame_id` 应与机器人描述里的相机光学坐标系
-一致。底盘里程计应为 `header.frame_id: odom`、`child_frame_id: base_link`；IMU 应使用
-`imu_link`。不要对 Image 直接执行完整 `echo`，图像数据会产生大量终端输出。
-
-地图通常在收到有效 RGB-D 和里程计数据后才更新。活动建图时可检查地图话题是否有发布者，
-并取一条消息查看地图元信息：
+启动 RViz2：
 
 ```bash
-ros2 topic info -v /map
-ros2 topic echo --once /map --field info
+rviz2
 ```
 
-### 4. 检查 TF 树
+在 RViz2 左下角点击 **Add**，添加以下显示项：
 
-下面每条 `tf2_echo` 命令都会持续输出，确认变换可查到后按 `Ctrl+C`：
+1. **Global Options → Fixed Frame** 设为 `map`。如果列表里没有 `map`，先确认 RTAB-Map 正常启动并已收到 RGB-D 和里程计数据。
+2. **TF**：查看 `map -> odom -> base_link` 及相机、IMU 固定坐标系。
+3. **RobotModel**：显示机器人模型；若没有自动加载模型，检查 `robot_state_publisher` 节点及 `/robot_description`。
+4. **Map**：选择 RTAB-Map 发布的 `nav_msgs/msg/OccupancyGrid` 地图话题，通常为 `/map`。若未出现或没有数据，展开话题选择器并以 `ros2 topic list -t` 中实际类型为准。
+5. **PointCloud2**（可选）：选择 RTAB-Map 发布的地图点云话题（常见名称为 `/rtabmap/cloud_map` 或 `/cloud_map`，以实际话题列表为准），调整 `Size (m)` 以便观察。
+6. **Image**（可选）：选择 `/camera/color/image_raw` 查看 RGB 输入。深度图可通过 **Image** 显示 `/camera/depth/image_raw`；显示异常时检查图像编码和相机话题是否有数据。
 
-```bash
-ros2 run tf2_ros tf2_echo odom base_link
-ros2 run tf2_ros tf2_echo map odom
-ros2 run tf2_ros tf2_echo base_link camera_color_optical_frame
-ros2 run tf2_ros tf2_echo base_link imu_link
-```
-
-还可生成 TF 树 PDF 报告（在当前目录生成 `frames.pdf`）：
-
-```bash
-ros2 run tf2_tools view_frames
-```
-
-预期 `odom -> base_link` 由 EKF 提供，`map -> odom` 由 RTAB-Map 提供，固定传感器变换由
-`robot_state_publisher` 提供。若 TF 缺失，先检查对应节点、frame ID 和 `ros2 topic echo`
-中的消息头；不要同时启动另一份底盘或机器人描述 launch，以免产生重复 TF 发布者。
-
-### 5. 最小实车验收顺序
-
-1. 静止启动后确认相机、轮速计和 IMU 话题持续有数据，CameraInfo 已标定，TF 查询成功。
-2. 确认 `/visual/odom` 和 `/odometry/filtered` 持续更新；原地转向时航向变化方向应符合
-   ROS REP-103（逆时针为正）。
-3. 在有纹理、光线充足的区域低速移动，确认 `/map` 开始发布或更新，RTAB-Map 日志中没有
-   QoS、同步或 TF 错误。
-4. 停止节点后确认数据库文件已生成；重新启动时使用新数据库路径进行独立建图会话。
-
-若 `/visual/odom` 没有数据，优先检查相机端点 QoS、RGB/深度图频率、CameraInfo 内参、
-相机 frame 的 TF 和同步警告。若视觉里程计正常但 `/odometry/filtered` 不更新，检查
-`/wheel/odom`、`/imu/data_raw`、EKF 日志及 EKF 参数。若滤波里程计正常但没有地图，检查
-RTAB-Map 是否收到图像与 `/odometry/filtered`，以及 `map -> odom` 所需 TF。
-
-RTAB-Map 会把建图会话和传感器数据保存到数据库。后续导航前需将最终占据栅格导出，供
-地图服务器加载。
+若 RViz2 在本机、传感器节点在远程计算板运行，请保证两端 ROS 2 发行版、`ROS_DOMAIN_ID`、网络发现配置一致，并能互相发现节点。项目流程使用 VNC 连接计算板桌面时，也可以直接在计算板图形桌面启动 RViz2。
