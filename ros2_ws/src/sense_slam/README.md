@@ -82,9 +82,11 @@ RGB-D 里程计和 EKF 使用同一个 `odom` 局部坐标系。RGB-D 里程计�
 `odom -> base_link` 只有 EKF 一个发布者。
 
 Astra 图像和 CameraInfo 使用 ROS 2 `SensorDataQoS`（Best Effort）发布。`rgbd_odometry`
-和 RTAB-Map 的 `qos`、`qos_camera_info` 必须设为 `1`（Sensor Data），否则订阅端默认
-Reliable QoS 与相机发布端不兼容，节点虽能发现话题但收不到消息。启动文件已设置这两个
-参数，并使用 `sync_queue_size` 配置近似时间同步队列。
+和 RTAB-Map 的图像订阅必须使用兼容的 Reliability QoS，否则节点虽能发现话题但收不到
+消息。`sense_slam.launch.py` 设置了 `qos` 和 `qos_camera_info`；计算板实测显示将其设为
+`1` 后仍出现 Reliability 不兼容警告，因此应通过 `ros2 topic info -v` 核对运行时端点
+QoS，并按设备安装的 `rtabmap_ros` 版本确定正确选项。启动文件使用 `sync_queue_size`
+配置近似时间同步队列。
 
 ## 实车调试
 
