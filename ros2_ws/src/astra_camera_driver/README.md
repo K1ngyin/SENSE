@@ -72,7 +72,7 @@ ros2 topic echo /camera/depth/camera_info --once
 
 设备支持配准且深度图分辨率与 RGB 相同时，`/camera/depth/image_raw` 发布配准后的深度帧，坐标系为 `camera_color_optical_frame`；否则发布原始深度图，坐标系为 `camera_depth_optical_frame`。节点不再单独发布对齐深度话题。
 
-## 一键启动机器人模型与 RGB/深度画面
+## 分开启动机器人模型与 RGB/深度画面
 
 启动前确保 RViz2 已安装（若系统尚未安装）：
 
@@ -80,16 +80,25 @@ ros2 topic echo /camera/depth/camera_info --once
 sudo apt install -y ros-humble-rviz2
 ```
 
-构建并加载工作区后，只需运行下面这一条命令：
+构建并加载工作区后，分两个终端启动。第一个终端启动相机节点和机器人固定 TF，并关闭 launch 文件内置的 RViz：
 
 ```bash
 cd /home/ucas/project/SENSE/ros2_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-ros2 launch astra_camera_driver astra_camera.launch.py
+ros2 launch astra_camera_driver astra_camera.launch.py use_rviz:=false
 ```
 
-启动文件会一起启动 Astra 相机节点、机器人固定 TF 和 RViz2。RViz 会自动加载机器人模型，并订阅 RGB 与深度图像话题；不需要在界面中手动添加显示项。
+第二个终端加载同一工作区环境后，单独启动 RViz2：
+
+```bash
+cd /home/ucas/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix astra_camera_driver)/share/astra_camera_driver/rviz/astra_camera.rviz"
+```
+
+RViz 会自动加载机器人模型，并订阅 RGB 与深度图像话题；不需要在界面中手动添加显示项。先启动第一个终端中的相机与机器人 TF，再启动 RViz。
 
 预置 RViz 配置显示以下内容：
 
@@ -98,10 +107,16 @@ ros2 launch astra_camera_driver astra_camera.launch.py
 | RGB Image | `/camera/color/image_raw` | `bgr8` |
 | Depth Image | `/camera/depth/image_raw` | `16UC1`，单位为毫米，0 表示无效深度 |
 
-无图形桌面时可关闭 RViz，只启动相机和机器人固定 TF：
+无图形桌面时，只需运行第一个终端中的命令；不要启动第二个终端中的 RViz 命令。
+
+如果 RViz 没有启动，请在第二个终端确认已 source 本工作区并单独运行 `rviz2` 命令。若找不到配置文件，请重新构建并加载安装空间：
 
 ```bash
-ros2 launch astra_camera_driver astra_camera.launch.py use_rviz:=false
+cd /home/ucas/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select astra_camera_driver robot_description
+source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix astra_camera_driver)/share/astra_camera_driver/rviz/astra_camera.rviz"
 ```
 
 若画面没有更新，可在另一个已加载工作区环境的终端检查图像话题和频率：
