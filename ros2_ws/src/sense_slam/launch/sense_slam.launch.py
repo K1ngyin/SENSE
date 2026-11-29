@@ -64,7 +64,7 @@ def generate_launch_description():
     camera_driver = _include(
         "astra_camera_driver",
         "astra_camera.launch.py",
-        {"params_file": camera_params},
+        {"params_file": camera_params, "use_rviz": "false"},
     )
     chassis_driver = _include(
         "chassis_driver",

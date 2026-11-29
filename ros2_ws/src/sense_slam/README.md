@@ -49,9 +49,9 @@ source /opt/ros/humble/setup.bash
 source ~/project/SENSE/ros2_ws/install/setup.bash
 ```
 
-## 启动建图
+## 启动建图节点
 
-确认小车串口设备路径与启动参数相符，然后运行：
+建图节点会启动相机、底盘、机器人固定 TF、EKF、RGB-D 视觉里程计和 RTAB-Map；它不会自动启动 RViz。确认小车串口设备路径与启动参数相符，在第一个终端运行：
 
 ```bash
 ros2 launch sense_slam sense_slam.launch.py
@@ -83,7 +83,7 @@ ros2 launch sense_slam sense_slam.launch.py \
   camera_roll:=0.0 camera_pitch:=0.0 camera_yaw:=0.0
 ```
 
-停止建图请在启动终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话；若要开始独立的新地图，请为 `database_path` 指定一个新文件名。
+停止建图请在第一个终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话；若要开始独立的新地图，请为 `database_path` 指定一个新文件名。
 
 ## 检查节点和话题
 
@@ -113,27 +113,23 @@ ros2 run tf2_ros tf2_echo map base_link
 
 若没有地图更新，先确认相机图像和 `/odometry/filtered` 正常发布，并检查启动终端的 TF、同步和传感器错误。
 
-## RViz2 可视化
+## 单独启动 RViz2
 
-在建图节点保持运行时，另开终端并加载环境。若尚未安装 RViz2：
+先保持建图节点运行，再打开第二个终端并加载环境。若尚未安装 RViz2：
 
 ```bash
 sudo apt install ros-humble-rviz2
 ```
 
-启动 RViz2：
+单独启动 RViz2 并加载项目预设配置：
 
 ```bash
-rviz2
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz"
 ```
 
-在 RViz2 左下角点击 **Add**，添加以下显示项：
-
-1. **Global Options → Fixed Frame** 设为 `map`。如果列表里没有 `map`，先确认 RTAB-Map 正常启动并已收到 RGB-D 和里程计数据。
-2. **TF**：查看 `map -> odom -> base_link` 及相机、IMU 固定坐标系。
-3. **RobotModel**：显示机器人模型；若没有自动加载模型，检查 `robot_state_publisher` 节点及 `/robot_description`。
-4. **Map**：选择 RTAB-Map 发布的 `nav_msgs/msg/OccupancyGrid` 地图话题，通常为 `/map`。若未出现或没有数据，展开话题选择器并以 `ros2 topic list -t` 中实际类型为准。
-5. **PointCloud2**（可选）：选择 RTAB-Map 发布的地图点云话题（常见名称为 `/rtabmap/cloud_map` 或 `/cloud_map`，以实际话题列表为准），调整 `Size (m)` 以便观察。
-6. **Image**（可选）：选择 `/camera/color/image_raw` 查看 RGB 输入。深度图可通过 **Image** 显示 `/camera/depth/image_raw`；显示异常时检查图像编码和相机话题是否有数据。
+配置默认将 **Fixed Frame** 设为 `map`，并加载 `/map` OccupancyGrid、TF 和机器人模型。RGB 与深度图显示项也已预置，可在左侧 **Displays** 面板中按需启用。若 RViz 报告 `map` 坐标系或地图话题不可用，先确认建图节点已运行并收到 RGB-D 与里程计数据；话题名称可用 `ros2 topic list -t` 核对。需要查看地图点云时，可在 RViz 中手动添加 **PointCloud2**，并选择 `ros2 topic list -t` 中实际存在的 RTAB-Map 点云话题。
 
 若 RViz2 在本机、传感器节点在远程计算板运行，请保证两端 ROS 2 发行版、`ROS_DOMAIN_ID`、网络发现配置一致，并能互相发现节点。项目流程使用 VNC 连接计算板桌面时，也可以直接在计算板图形桌面启动 RViz2。
