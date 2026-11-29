@@ -6,12 +6,16 @@
 #else
 #include <cv_bridge/cv_bridge.h>
 #endif
+#include <fcntl.h>
+#include <linux/videodev2.h>
 #include <opencv2/opencv.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <std_msgs/msg/header.hpp>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -36,12 +40,24 @@
 class AstraCameraNode final : public rclcpp::Node {
  public:
   AstraCameraNode() : Node("astra_camera_node") {
-    video_device_ = declare_parameter<std::string>("video_device", "/dev/video1");
-    video_device_index_ = resolveVideoDeviceIndex(video_device_);
+    video_device_ = declare_parameter<std::string>("video_device", "auto");
     width_ = declare_parameter<int>("width", 640);
     height_ = declare_parameter<int>("height", 480);
     fps_ = declare_parameter<double>("fps", 30.0);
     rgb_format_ = declare_parameter<std::string>("rgb_format", "MJPG");
+    if (width_ <= 0 || height_ <= 0 || fps_ <= 0.0) {
+      throw std::invalid_argument("width, height, and fps must be positive");
+    }
+    if (rgb_format_.size() != 4) {
+      throw std::invalid_argument("rgb_format must be a four-character V4L2 format such as MJPG or YUYV");
+    }
+    video_device_index_ = resolveVideoDeviceIndex(
+        video_device_, width_, height_, rgb_format_);
+    if (video_device_ == "auto") {
+      RCLCPP_INFO(get_logger(),
+                  "Auto-selected RGB /dev/video%d for %s %dx%d",
+                  video_device_index_, rgb_format_.c_str(), width_, height_);
+    }
     request_registration_ = declare_parameter<bool>("depth_to_color", true);
     depth_mirror_ = declare_parameter<bool>("depth_mirror", false);
     sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 60.0);
@@ -77,11 +93,8 @@ class AstraCameraNode final : public rclcpp::Node {
     depth_to_color_translation_sdk_units_ = declare_parameter<std::vector<double>>(
         "depth_to_color_translation_sdk_units", std::vector<double>{});
 
-    if (width_ <= 0 || height_ <= 0 || fps_ <= 0.0 || sync_tolerance_ms_ < 0.0) {
-      throw std::invalid_argument("width, height, and fps must be positive; sync_tolerance_ms cannot be negative");
-    }
-    if (rgb_format_.size() != 4) {
-      throw std::invalid_argument("rgb_format must be a four-character V4L2 format such as MJPG or YUYV");
+    if (sync_tolerance_ms_ < 0.0) {
+      throw std::invalid_argument("sync_tolerance_ms cannot be negative");
     }
     validateCalibration(color_camera_matrix_, color_distortion_coefficients_, "color");
     validateCalibration(depth_camera_matrix_, depth_distortion_coefficients_, "depth");
@@ -144,7 +157,116 @@ class AstraCameraNode final : public rclcpp::Node {
  private:
   using SteadyClock = std::chrono::steady_clock;
 
-  static int resolveVideoDeviceIndex(const std::string& configured_device) {
+  static bool supportsFrameSize(int fd, uint32_t pixel_format,
+                                uint32_t width, uint32_t height) {
+    bool enumerated_sizes = false;
+    for (uint32_t index = 0;; ++index) {
+      v4l2_frmsizeenum frame_size{};
+      frame_size.index = index;
+      frame_size.pixel_format = pixel_format;
+      if (::ioctl(fd, VIDIOC_ENUM_FRAMESIZES, &frame_size) < 0) {
+        // Some drivers expose the pixel format without enumerating sizes.
+        return !enumerated_sizes;
+      }
+      enumerated_sizes = true;
+      if (frame_size.type == V4L2_FRMSIZE_TYPE_DISCRETE &&
+          frame_size.discrete.width == width &&
+          frame_size.discrete.height == height) {
+        return true;
+      }
+      if (frame_size.type == V4L2_FRMSIZE_TYPE_STEPWISE ||
+          frame_size.type == V4L2_FRMSIZE_TYPE_CONTINUOUS) {
+        const auto& range = frame_size.stepwise;
+        const bool in_range = width >= range.min_width && width <= range.max_width &&
+            height >= range.min_height && height <= range.max_height;
+        const bool on_step = frame_size.type == V4L2_FRMSIZE_TYPE_CONTINUOUS ||
+            (range.step_width > 0 && range.step_height > 0 &&
+             (width - range.min_width) % range.step_width == 0 &&
+             (height - range.min_height) % range.step_height == 0);
+        if (in_range && on_step) {
+          return true;
+        }
+      }
+    }
+  }
+
+  static bool supportsCaptureFormat(const std::filesystem::path& device_path,
+                                    uint32_t pixel_format,
+                                    uint32_t width, uint32_t height) {
+    const int fd = ::open(device_path.c_str(), O_RDWR | O_NONBLOCK);
+    if (fd < 0) {
+      return false;
+    }
+
+    bool supported = false;
+    v4l2_capability capabilities{};
+    if (::ioctl(fd, VIDIOC_QUERYCAP, &capabilities) == 0) {
+      const uint32_t device_caps = capabilities.device_caps != 0
+          ? capabilities.device_caps : capabilities.capabilities;
+      if ((device_caps & V4L2_CAP_VIDEO_CAPTURE) != 0) {
+        for (uint32_t index = 0;; ++index) {
+          v4l2_fmtdesc format{};
+          format.index = index;
+          format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+          if (::ioctl(fd, VIDIOC_ENUM_FMT, &format) < 0) {
+            break;
+          }
+          if (format.pixelformat == pixel_format &&
+              supportsFrameSize(fd, pixel_format, width, height)) {
+            supported = true;
+            break;
+          }
+        }
+      }
+    }
+    ::close(fd);
+    return supported;
+  }
+
+  static int autoDetectVideoDevice(int width, int height,
+                                  const std::string& rgb_format) {
+    if (rgb_format.size() != 4) {
+      throw std::invalid_argument("rgb_format must be a four-character V4L2 format");
+    }
+    const uint32_t pixel_format = v4l2_fourcc(
+        rgb_format[0], rgb_format[1], rgb_format[2], rgb_format[3]);
+    static const std::regex node_pattern(R"(video([0-9]+))");
+    std::vector<int> candidates;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator("/dev", error)) {
+      std::smatch match;
+      const auto filename = entry.path().filename().string();
+      if (std::regex_match(filename, match, node_pattern)) {
+        candidates.push_back(std::stoi(match[1].str()));
+      }
+    }
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+    for (const int index : candidates) {
+      const auto path = std::filesystem::path("/dev") /
+          ("video" + std::to_string(index));
+      if (supportsCaptureFormat(path, pixel_format,
+                                static_cast<uint32_t>(width),
+                                static_cast<uint32_t>(height))) {
+        return index;
+      }
+    }
+
+    throw std::runtime_error(
+        "Could not auto-detect an RGB V4L2 device supporting " + rgb_format + " " +
+        std::to_string(width) + "x" + std::to_string(height) +
+        ". Check `v4l2-ctl --list-formats-ext` and camera permissions, or set "
+        "video_device to a specific /dev/videoN or /dev/v4l/by-id path.");
+  }
+
+  static int resolveVideoDeviceIndex(const std::string& configured_device,
+                                     int width, int height,
+                                     const std::string& rgb_format) {
+    if (configured_device == "auto") {
+      return autoDetectVideoDevice(width, height, rgb_format);
+    }
+
     static const std::regex index_pattern(R"((?:/dev/video)?([0-9]+))");
     static const std::regex node_pattern(R"(video([0-9]+))");
     std::smatch match;
@@ -162,7 +284,7 @@ class AstraCameraNode final : public rclcpp::Node {
     }
 
     throw std::invalid_argument(
-        "video_device must be a V4L2 index (for example 1 or /dev/video1), "
+        "video_device must be 'auto', a V4L2 index (for example 1 or /dev/video1), "
         "or a symlink resolving to /dev/videoN; got '" + configured_device + "'");
   }
 
@@ -229,8 +351,8 @@ class AstraCameraNode final : public rclcpp::Node {
     color_capture_.set(cv::CAP_PROP_FPS, fps_);
     color_capture_.set(cv::CAP_PROP_BUFFERSIZE, 1);
     RCLCPP_INFO(get_logger(),
-                "Opened RGB %s (V4L2 index %d) at requested %dx%d %.1f FPS (%s)",
-                video_device_.c_str(), video_device_index_, width_, height_, fps_,
+                "Opened RGB /dev/video%d (configured device '%s') at requested %dx%d %.1f FPS (%s)",
+                video_device_index_, video_device_.c_str(), width_, height_, fps_,
                 rgb_format_.c_str());
   }
 
