@@ -81,6 +81,11 @@ SQLite 临时文件已加入仓库 `.gitignore`。每张独立地图建议使用
 RGB-D 里程计和 EKF 使用同一个 `odom` 局部坐标系。RGB-D 里程计关闭 TF 发布，确保
 `odom -> base_link` 只有 EKF 一个发布者。
 
+Astra 图像和 CameraInfo 使用 ROS 2 `SensorDataQoS`（Best Effort）发布。`rgbd_odometry`
+和 RTAB-Map 的 `qos`、`qos_camera_info` 必须设为 `1`（Sensor Data），否则订阅端默认
+Reliable QoS 与相机发布端不兼容，节点虽能发现话题但收不到消息。启动文件已设置这两个
+参数，并使用 `sync_queue_size` 配置近似时间同步队列。
+
 ## 实车调试
 
 底盘驱动当前会积分轮速计反馈生成轮速计位姿。EKF 配置只使用轮速计的 `linear.x` 和
