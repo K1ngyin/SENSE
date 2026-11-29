@@ -130,6 +130,6 @@ source install/setup.bash
 rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz"
 ```
 
-配置默认将 **Fixed Frame** 设为 `map`，并加载 `/map` OccupancyGrid、TF 和机器人模型。RGB 与深度图显示项也已预置，可在左侧 **Displays** 面板中按需启用。若 RViz 报告 `map` 坐标系或地图话题不可用，先确认建图节点已运行并收到 RGB-D 与里程计数据；话题名称可用 `ros2 topic list -t` 核对。需要查看地图点云时，可在 RViz 中手动添加 **PointCloud2**，并选择 `ros2 topic list -t` 中实际存在的 RTAB-Map 点云话题。
+配置默认将 **Fixed Frame** 设为 `map`，并加载 `/map` OccupancyGrid、RTAB-Map **MapCloud** 点云、TF 和机器人模型。点云通过 `/rtabmap/mapData` 增量生成；RGB 与深度图显示项也已预置，可在左侧 **Displays** 面板中按需启用。构建前运行上文的 `rosdep install`，以安装 `rtabmap_rviz_plugins`。若 RViz 报告显示插件、`map` 坐标系或地图话题不可用，先确认依赖已安装、建图节点已运行并收到 RGB-D 与里程计数据；可用 `ros2 topic list -t` 核对实际话题。
 
 若 RViz2 在本机、传感器节点在远程计算板运行，请保证两端 ROS 2 发行版、`ROS_DOMAIN_ID`、网络发现配置一致，并能互相发现节点。项目流程使用 VNC 连接计算板桌面时，也可以直接在计算板图形桌面启动 RViz2。

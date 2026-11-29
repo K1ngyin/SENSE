@@ -6,6 +6,7 @@ Panels:
       Expanded:
         - /Global Options1
         - /Map1
+        - /MapCloud1
         - /RobotModel1
         - /TF1
         - /RGB Image1
@@ -45,6 +46,20 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /map
+      Value: true
+    - Class: rtabmap_rviz_plugins/MapCloud
+      Cloud decimation: 4
+      Cloud max depth (m): 4
+      Cloud voxel size (m): 0.01
+      Download namespace: rtabmap
+      Enabled: true
+      Name: MapCloud
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /rtabmap/mapData
       Value: true
     - Class: rviz_default_plugins/RobotModel
       Collision Enabled: false
