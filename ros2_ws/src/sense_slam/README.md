@@ -81,14 +81,7 @@ SQLite 临时文件已加入仓库 `.gitignore`。每张独立地图建议使用
 RGB-D 里程计和 EKF 使用同一个 `odom` 局部坐标系。RGB-D 里程计关闭 TF 发布，确保
 `odom -> base_link` 只有 EKF 一个发布者。
 
-Astra 图像和 CameraInfo 使用 ROS 2 `SensorDataQoS`（Best Effort）发布。`rgbd_odometry`
-和 RTAB-Map 的图像订阅必须使用兼容的 Reliability QoS，否则节点虽能发现话题但收不到
-消息。`sense_slam.launch.py` 设置了 `qos` 和 `qos_camera_info`；计算板实测显示将其设为
-`1` 后仍出现 Reliability 不兼容警告，因此应通过 `ros2 topic info -v` 核对运行时端点
-QoS，并按设备安装的 `rtabmap_ros` 版本确定正确选项。Best Effort 发布者不能匹配要求
-Reliable 的订阅者。确认 `/camera/color/image_raw`、`/camera/depth/image_raw` 和
-`/camera/color/camera_info` 上每个 RTAB-Map 订阅端点都与发布端可靠性兼容后，才算通过
-图像通信检查。启动文件使用 `sync_queue_size` 配置近似时间同步队列。
+Astra 图像和 CameraInfo 使用 ROS 2 `SensorDataQoS`（Best Effort）发布。RTAB-Map Humble 的 `qos` 和 `qos_camera_info` 参数中，`1` 表示 Reliable、`2` 表示 Best Effort。`sense_slam.launch.py` 将两者设为 `2`，以匹配相机发布端；否则节点虽能发现话题但收不到消息。部署到其他 RTAB-Map 版本时，应通过 `ros2 topic info -v` 核对端点可靠性和订阅者数量，并按该版本的参数枚举调整。确认 `/camera/color/image_raw`、`/camera/depth/image_raw` 和 `/camera/color/camera_info` 上每个 RTAB-Map 订阅端都与发布端可靠性兼容后，才算通过图像通信检查。启动文件使用 `sync_queue_size` 配置近似时间同步队列。
 
 ## 实车调试
 

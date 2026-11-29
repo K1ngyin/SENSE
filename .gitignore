@@ -37,3 +37,4 @@ camera/openni_depth_capture
 /sense_slam.db-*
 
 .vscode/
+camera/install_astra_openni_wsl.sh
