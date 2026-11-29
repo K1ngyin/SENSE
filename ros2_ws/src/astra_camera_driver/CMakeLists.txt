@@ -60,25 +60,43 @@ endif()
 # OpenNI loads device plugins from <redist>/OpenNI2/Drivers. Use find rather
 # than a CMake glob because SDK archives may contain multiple nested folders.
 set(OPENNI2_REDIST_DIR "")
+get_filename_component(_openni_library_real "${OPENNI2_LIBRARY}" REALPATH)
+get_filename_component(_openni_library_dir "${_openni_library_real}" DIRECTORY)
+if(IS_DIRECTORY "${_openni_library_dir}/OpenNI2/Drivers")
+  set(OPENNI2_REDIST_DIR "${_openni_library_dir}")
+endif()
 find_program(OPENNI2_FIND_EXECUTABLE NAMES find)
 if(NOT OPENNI2_REDIST_DIR AND OPENNI2_FIND_EXECUTABLE)
   execute_process(
     COMMAND "${OPENNI2_FIND_EXECUTABLE}"
-      "${OPENNI2_BUNDLE_ROOT}" /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu
+      "${OPENNI2_BUNDLE_ROOT}"
       -type d -path "*/OpenNI2/Drivers"
+      -not -ipath "*/windows/*"
+      -not -ipath "*/samples/*"
+      -not -ipath "*/x64*"
+      -print -quit
     OUTPUT_VARIABLE _openni_driver_dirs
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
   )
-  if(_openni_driver_dirs)
-    string(REPLACE "\n" ";" _openni_driver_dirs "${_openni_driver_dirs}")
-    foreach(_driver_dir IN LISTS _openni_driver_dirs)
-      if(IS_DIRECTORY "${_driver_dir}")
-        get_filename_component(_openni2_dir "${_driver_dir}" DIRECTORY)
-        get_filename_component(OPENNI2_REDIST_DIR "${_openni2_dir}" DIRECTORY)
-        break()
-      endif()
-    endforeach()
+  if(_openni_driver_dirs AND IS_DIRECTORY "${_openni_driver_dirs}")
+    get_filename_component(_openni2_dir "${_openni_driver_dirs}" DIRECTORY)
+    get_filename_component(OPENNI2_REDIST_DIR "${_openni2_dir}" DIRECTORY)
+  endif()
+endif()
+
+if(NOT OPENNI2_REDIST_DIR AND OPENNI2_FIND_EXECUTABLE)
+  execute_process(
+    COMMAND "${OPENNI2_FIND_EXECUTABLE}"
+      /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu
+      -type d -path "*/OpenNI2/Drivers" -print -quit
+    OUTPUT_VARIABLE _openni_driver_dirs
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  if(_openni_driver_dirs AND IS_DIRECTORY "${_openni_driver_dirs}")
+    get_filename_component(_openni2_dir "${_openni_driver_dirs}" DIRECTORY)
+    get_filename_component(OPENNI2_REDIST_DIR "${_openni2_dir}" DIRECTORY)
   endif()
 endif()
 
@@ -86,6 +104,9 @@ if(NOT OPENNI2_REDIST_DIR AND DEFINED ENV{OPENNI2_REDIST} AND
    EXISTS "$ENV{OPENNI2_REDIST}/OpenNI2/Drivers")
   set(OPENNI2_REDIST_DIR "$ENV{OPENNI2_REDIST}")
 endif()
+
+message(STATUS "OpenNI2 library: ${OPENNI2_LIBRARY}")
+message(STATUS "OpenNI2 driver redist: ${OPENNI2_REDIST_DIR}")
 
 if(NOT OPENNI2_REDIST_DIR)
   message(WARNING "OpenNI2/Drivers directory not found during configure. The node will rely on OPENNI2_REDIST or the OpenNI default plugin path at runtime.")

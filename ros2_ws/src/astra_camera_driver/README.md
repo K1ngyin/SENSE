@@ -131,4 +131,4 @@ depth_camera_info_url: "file:///home/ucas/camera_calibration/depth.yaml"
 
 `config/astra_camera.yaml` 可配置视频设备、图像宽高、帧率、RGB 像素格式、深度配准开关、深度镜像开关、同步时间差上限、坐标系名称、话题名称、内联标定矩阵/畸变系数和相机标定文件 URL。
 
-节点依据计算板接收帧的时间配对深度帧和 RGB 帧。如果两帧接收时间差超过 `sync_tolerance_ms`，该帧对会被丢弃。这是近似同步，不是相机硬件触发同步。
+节点依据计算板接收帧的时间配对深度帧和 RGB 帧。默认 `sync_tolerance_ms=80`，如果两帧接收时间差超过该值，该帧对会被丢弃。这是近似同步，不是相机硬件触发同步；快速运动场景可按需求减小容差。

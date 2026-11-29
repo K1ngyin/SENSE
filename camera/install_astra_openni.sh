@@ -126,12 +126,19 @@ done < <(find "$SDK_DIR" /usr/lib /usr/local/lib \
     "在 SDK 解压目录 $SDK_DIR 和系统库目录中均未找到 ARM64 版 libOpenNI2.so。"
 LIB_DIR="$(dirname -- "$(realpath -- "$LIBRARY")")"
 
-DRIVER_DIR="$(find "$SDK_DIR" /usr/lib /usr/local/lib \
-    -type d -path '*/OpenNI2/Drivers' \
+DRIVER_DIR="$(find "$SDK_DIR" -type d -path '*/OpenNI2/Drivers' \
+    ! -ipath '*/windows/*' ! -ipath '*/samples/*' ! -ipath '*/x64*' \
     -print -quit 2>/dev/null || true)"
+if [[ -z "$DRIVER_DIR" ]]; then
+    DRIVER_DIR="$(find /usr/lib /usr/local/lib \
+        -type d -path '*/OpenNI2/Drivers' -print -quit 2>/dev/null || true)"
+fi
 [[ -n "$DRIVER_DIR" ]] || die \
     "在 SDK 解压目录 $SDK_DIR 和系统目录中均找不到 OpenNI2/Drivers。请检查 SDK 压缩包内容。"
 OPENNI2_REDIST="$(dirname -- "$(dirname -- "$DRIVER_DIR")")"
+echo "OpenNI2 core library: $LIBRARY"
+echo "OpenNI2 driver directory: $DRIVER_DIR"
+echo "OPENNI2_REDIST: $OPENNI2_REDIST"
 
 BIN_DIR="$HOME/.local/bin"
 mkdir -p "$BIN_DIR"

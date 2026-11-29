@@ -60,7 +60,7 @@ class AstraCameraNode final : public rclcpp::Node {
     }
     request_registration_ = declare_parameter<bool>("depth_to_color", true);
     depth_mirror_ = declare_parameter<bool>("depth_mirror", false);
-    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 60.0);
+    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 80.0);
     color_frame_id_ = declare_parameter<std::string>(
         "color_frame_id", "camera_color_optical_frame");
     depth_frame_id_ = declare_parameter<std::string>(
@@ -549,7 +549,7 @@ class AstraCameraNode final : public rclcpp::Node {
   int width_{640};
   int height_{480};
   double fps_{30.0};
-  double sync_tolerance_ms_{60.0};
+  double sync_tolerance_ms_{80.0};
   bool request_registration_{true};
   bool registration_active_{false};
   bool depth_mirror_{false};
