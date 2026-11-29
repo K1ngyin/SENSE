@@ -2,6 +2,7 @@
 """Capture one Astra Pro Plus RGB frame (V4L2) and depth frame (OpenNI)."""
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -35,11 +36,26 @@ def find_depth_helper():
 
 
 def capture_rgb(cv2, device, width, height):
-    capture = cv2.VideoCapture(device, cv2.CAP_V4L2)
+    device_text = str(device)
+    match = re.fullmatch(r"(?:/dev/video)?(\d+)", device_text)
+    if match is None:
+        resolved_name = Path(device_text).resolve().name
+        match = re.fullmatch(r"video(\d+)", resolved_name)
+    if match is None:
+        raise RuntimeError(
+            "Unsupported RGB device '{}'. OpenCV's V4L2 backend requires a "
+            "device index such as 0 or /dev/video0.".format(device_text)
+        )
+
+    device_index = int(match.group(1))
+    # OpenCV's V4L2 backend opens devices by integer index; passing
+    # '/dev/video0' selects its filename overload and fails on some builds.
+    capture = cv2.VideoCapture(device_index, cv2.CAP_V4L2)
     if not capture.isOpened():
         raise RuntimeError(
-            "Cannot open RGB camera {}. Check /dev/video permissions and device path."
-            .format(device)
+            "Cannot open RGB camera {} (V4L2 index {}). Check that /dev/video{} "
+            "exists, is the camera's RGB stream, and is accessible to this user."
+            .format(device_text, device_index, device_index)
         )
     capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -176,7 +192,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Capture one RGB and depth frame from an Orbbec Astra Pro Plus."
     )
-    parser.add_argument("--rgb-device", default="/dev/video0")
+    parser.add_argument("--rgb-device", default="/dev/video1")
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--timeout", type=float, default=30.0)

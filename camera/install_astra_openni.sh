@@ -146,7 +146,7 @@ chmod +x "$BIN_DIR/openni_depth_capture"
 
 if ! id -nG "$USER" | tr ' ' '\n' | grep -qx video; then
     sudo usermod -aG video "$USER"
-    echo "已将 $USER 加入 video 组；请注销并重新登录后才能访问 /dev/video0。"
+    echo "已将 $USER 加入 video 组；请注销并重新登录后才能访问 /dev/video*。"
 fi
 
 echo

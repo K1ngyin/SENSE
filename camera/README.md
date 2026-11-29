@@ -23,9 +23,9 @@ source .venv/bin/activate
 python camera/capture_one_frame.py
 ```
 
-脚本将图像保存到 `camera/test_img/`：`rgb.png` 是 RGB 图像，`depth.png` 是 16 位原始深度图，`depth_color.png` 是便于查看的彩色深度预览。默认 RGB 设备为 `/dev/video0`，分辨率为 640×480；可通过 `--rgb-device`、`--width`、`--height` 和 `--timeout` 调整。
+脚本将图像保存到 `camera/test_img/`：`rgb.png` 是 RGB 图像，`depth.png` 是 16 位原始深度图，`depth_color.png` 是便于查看的彩色深度预览。默认 RGB 设备为 `/dev/video1`（当前香橙派上的 Astra 映射）；分辨率为 640×480。可通过 `--rgb-device`、`--width`、`--height` 和 `--timeout` 调整。OpenCV V4L2 按设备序号打开，`/dev/video1` 会映射为序号 `1`。
 
-如果访问 `/dev/video0` 报权限错误，将当前用户加入 `video` 组并重新登录：
+如果访问 `/dev/video1` 报权限错误，将当前用户加入 `video` 组并重新登录：
 
 ```bash
 sudo usermod -aG video "$USER"

@@ -7,7 +7,7 @@ Orbbec Astra Pro Plus 的 ROS 2 C++ 相机驱动。节点通过 V4L2 读取 RGB 
 - ROS 2 Humble（或包含下列依赖包的其他 ROS 2 发行版）
 - 已运行 `camera/install_astra_openni.sh` 安装 OpenNI2
 - OpenCV、`cv_bridge` 和 `camera_info_manager`
-- 当前用户有权访问 `/dev/video0` 和 Orbbec USB 设备
+- 当前用户有权访问 Astra RGB 对应的 V4L2 设备节点和 Orbbec USB 设备
 
 在 Ubuntu 上安装 ROS 依赖：
 
@@ -37,7 +37,16 @@ source install/setup.bash
 ros2 launch astra_camera_driver astra_camera.launch.py
 ```
 
-启动文件默认加载 `astra_camera_driver/config/astra_camera.yaml`。修改该文件后重新执行 `colcon build --packages-select astra_camera_driver`，再 source `install/setup.bash`，确保安装空间使用最新配置。停止节点按 `Ctrl+C`。
+启动文件默认加载 `astra_camera_driver/config/astra_camera.yaml`。当前设备清单显示 Astra 节点为 `/dev/video1` 和 `/dev/video2`，默认配置选择 `/dev/video1` 作为 RGB；`/dev/video0` 在该设备上不存在。节点将配置的 `/dev/videoN` 或 `/dev/v4l/by-id` 符号链接解析为 V4L2 序号后打开。修改该文件后重新执行 `colcon build --packages-select astra_camera_driver`，再 source `install/setup.bash`，确保安装空间使用最新配置。停止节点按 `Ctrl+C`。
+
+如果 RGB 流对应关系变化，先检查两个节点的格式，再把确认后的 RGB 节点写入 `config/astra_camera.yaml` 的 `video_device`：
+
+```bash
+v4l2-ctl --list-formats-ext -d /dev/video1
+v4l2-ctl --list-formats-ext -d /dev/video2
+```
+
+RGB 节点应提供配置使用的 `MJPG` 格式以及 640×480 分辨率。设备序号可能在重启后变化时，可使用 `/dev/v4l/by-id/` 下指向 RGB 流的符号链接作为 `video_device`。
 
 相机安装脚本会把 SDK 缓存在 `camera/.sdk_cache/`。缓存压缩包通过 ZIP 校验后，重复运行时会跳过下载。安装脚本也会编译一个单帧采集辅助程序；ROS 节点会自行持续读取 RGB 和深度流，不会逐帧启动该辅助程序。
 

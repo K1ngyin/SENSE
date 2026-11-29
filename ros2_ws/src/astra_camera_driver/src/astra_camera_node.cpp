@@ -19,10 +19,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
+#include <regex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -33,7 +36,8 @@
 class AstraCameraNode final : public rclcpp::Node {
  public:
   AstraCameraNode() : Node("astra_camera_node") {
-    video_device_ = declare_parameter<std::string>("video_device", "/dev/video0");
+    video_device_ = declare_parameter<std::string>("video_device", "/dev/video1");
+    video_device_index_ = resolveVideoDeviceIndex(video_device_);
     width_ = declare_parameter<int>("width", 640);
     height_ = declare_parameter<int>("height", 480);
     fps_ = declare_parameter<double>("fps", 30.0);
@@ -140,6 +144,28 @@ class AstraCameraNode final : public rclcpp::Node {
  private:
   using SteadyClock = std::chrono::steady_clock;
 
+  static int resolveVideoDeviceIndex(const std::string& configured_device) {
+    static const std::regex index_pattern(R"((?:/dev/video)?([0-9]+))");
+    static const std::regex node_pattern(R"(video([0-9]+))");
+    std::smatch match;
+    if (std::regex_match(configured_device, match, index_pattern)) {
+      return std::stoi(match[1].str());
+    }
+
+    // Resolve stable /dev/v4l/by-id and /dev/v4l/by-path symlinks to the
+    // current /dev/videoN node before passing its index to OpenCV.
+    std::error_code error;
+    const auto resolved = std::filesystem::canonical(configured_device, error);
+    const auto resolved_name = error ? std::string{} : resolved.filename().string();
+    if (!error && std::regex_match(resolved_name, match, node_pattern)) {
+      return std::stoi(match[1].str());
+    }
+
+    throw std::invalid_argument(
+        "video_device must be a V4L2 index (for example 1 or /dev/video1), "
+        "or a symlink resolving to /dev/videoN; got '" + configured_device + "'");
+  }
+
   void openOpenNI() {
     if (OPENNI2_REDIST_DEFAULT[0] != '\0') {
       setenv("OPENNI2_REDIST", OPENNI2_REDIST_DEFAULT, 0);
@@ -187,9 +213,13 @@ class AstraCameraNode final : public rclcpp::Node {
   }
 
   void openColorCamera() {
-    color_capture_.open(video_device_, cv::CAP_V4L2);
+    // The V4L2 backend expects an integer index. Passing a path string selects
+    // OpenCV's filename overload, which this backend cannot open on Linux.
+    color_capture_.open(video_device_index_, cv::CAP_V4L2);
     if (!color_capture_.isOpened()) {
-      throw std::runtime_error("Could not open RGB device " + video_device_);
+      throw std::runtime_error("Could not open RGB device " + video_device_ +
+                               " (V4L2 index " +
+                               std::to_string(video_device_index_) + ")");
     }
     color_capture_.set(cv::CAP_PROP_FOURCC,
                        cv::VideoWriter::fourcc(rgb_format_[0], rgb_format_[1],
@@ -198,8 +228,10 @@ class AstraCameraNode final : public rclcpp::Node {
     color_capture_.set(cv::CAP_PROP_FRAME_HEIGHT, height_);
     color_capture_.set(cv::CAP_PROP_FPS, fps_);
     color_capture_.set(cv::CAP_PROP_BUFFERSIZE, 1);
-    RCLCPP_INFO(get_logger(), "Opened RGB %s at requested %dx%d %.1f FPS (%s)",
-                video_device_.c_str(), width_, height_, fps_, rgb_format_.c_str());
+    RCLCPP_INFO(get_logger(),
+                "Opened RGB %s (V4L2 index %d) at requested %dx%d %.1f FPS (%s)",
+                video_device_.c_str(), video_device_index_, width_, height_, fps_,
+                rgb_format_.c_str());
   }
 
   static void validateCalibration(const std::vector<double>& matrix,
@@ -370,6 +402,7 @@ class AstraCameraNode final : public rclcpp::Node {
   }
 
   std::string video_device_;
+  int video_device_index_{-1};
   std::string rgb_format_;
   std::string color_frame_id_;
   std::string depth_frame_id_;
