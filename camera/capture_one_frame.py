@@ -37,17 +37,23 @@ def find_depth_helper():
 
 def capture_rgb(cv2, device, width, height):
     device_text = str(device)
-    match = re.fullmatch(r"(?:/dev/video)?(\d+)", device_text)
-    if match is None:
-        resolved_name = Path(device_text).resolve().name
-        match = re.fullmatch(r"video(\d+)", resolved_name)
-    if match is None:
-        raise RuntimeError(
-            "Unsupported RGB device '{}'. OpenCV's V4L2 backend requires a "
-            "device index such as 0 or /dev/video0.".format(device_text)
-        )
+    if device_text == "auto":
+        device_index = find_rgb_device(cv2, width, height)
+        print("Auto-selected RGB /dev/video{} ({}x{} MJPG)".format(
+            device_index, width, height
+        ))
+    else:
+        match = re.fullmatch(r"(?:/dev/video)?(\d+)", device_text)
+        if match is None:
+            resolved_name = Path(device_text).resolve().name
+            match = re.fullmatch(r"video(\d+)", resolved_name)
+        if match is None:
+            raise RuntimeError(
+                "Unsupported RGB device '{}'. Use 'auto', a device index such "
+                "as 0, /dev/video0, or a /dev/v4l/by-id symlink.".format(device_text)
+            )
+        device_index = int(match.group(1))
 
-    device_index = int(match.group(1))
     # OpenCV's V4L2 backend opens devices by integer index; passing
     # '/dev/video0' selects its filename overload and fails on some builds.
     capture = cv2.VideoCapture(device_index, cv2.CAP_V4L2)
@@ -57,10 +63,7 @@ def capture_rgb(cv2, device, width, height):
             "exists, is the camera's RGB stream, and is accessible to this user."
             .format(device_text, device_index, device_index)
         )
-    capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    configure_rgb_capture(cv2, capture, width, height)
     try:
         for _ in range(30):
             ok, image = capture.read()
@@ -69,6 +72,46 @@ def capture_rgb(cv2, device, width, height):
         raise RuntimeError("The RGB camera opened but did not return an image")
     finally:
         capture.release()
+
+
+def configure_rgb_capture(cv2, capture, width, height):
+    fourcc = cv2.VideoWriter_fourcc(*"MJPG")
+    capture.set(cv2.CAP_PROP_FOURCC, fourcc)
+    capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return fourcc
+
+
+def find_rgb_device(cv2, width, height):
+    candidates = sorted(
+        int(match.group(1))
+        for path in Path("/dev").glob("video[0-9]*")
+        if (match := re.fullmatch(r"video(\d+)", path.name))
+    )
+    for device_index in candidates:
+        capture = cv2.VideoCapture(device_index, cv2.CAP_V4L2)
+        if not capture.isOpened():
+            capture.release()
+            continue
+        try:
+            requested_fourcc = configure_rgb_capture(cv2, capture, width, height)
+            actual_fourcc = int(capture.get(cv2.CAP_PROP_FOURCC))
+            if actual_fourcc not in (0, requested_fourcc):
+                continue
+            for _ in range(10):
+                ok, image = capture.read()
+                if ok and image is not None:
+                    if image.shape[1] == width and image.shape[0] == height:
+                        return device_index
+                    break
+        finally:
+            capture.release()
+    raise RuntimeError(
+        "Could not auto-detect an RGB V4L2 device returning MJPG frames at "
+        "{}x{}. Check `v4l2-ctl --list-devices`, supported formats, and "
+        "camera permissions; or set --rgb-device explicitly.".format(width, height)
+    )
 
 
 def capture_depth(helper, timeout, np, output_dir):
@@ -192,7 +235,10 @@ def main():
     parser = argparse.ArgumentParser(
         description="Capture one RGB and depth frame from an Orbbec Astra Pro Plus."
     )
-    parser.add_argument("--rgb-device", default="/dev/video1")
+    parser.add_argument(
+        "--rgb-device", default="auto",
+        help="V4L2 device index/path, or auto to detect the RGB stream (default: auto)",
+    )
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--timeout", type=float, default=30.0)

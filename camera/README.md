@@ -23,9 +23,18 @@ source .venv/bin/activate
 python camera/capture_one_frame.py
 ```
 
-脚本将图像保存到 `camera/test_img/`：`rgb.png` 是 RGB 图像，`depth.png` 是 16 位原始深度图，`depth_color.png` 是便于查看的彩色深度预览。默认 RGB 设备为 `/dev/video1`（当前香橙派上的 Astra 映射）；分辨率为 640×480。可通过 `--rgb-device`、`--width`、`--height` 和 `--timeout` 调整。OpenCV V4L2 按设备序号打开，`/dev/video1` 会映射为序号 `1`。
+脚本将图像保存到 `camera/test_img/`：`rgb.png` 是 RGB 图像，`depth.png` 是 16 位原始深度图，`depth_color.png` 是便于查看的彩色深度预览。默认 `--rgb-device auto` 会扫描 `/dev/videoN`，逐个检查能否读取配置尺寸（默认 640×480）的 RGB 帧；拔插相机后重新运行脚本即可重新识别，无需手动改设备序号。也可通过 `--rgb-device`、`--width`、`--height` 和 `--timeout` 调整；需要固定设备时可指定 `/dev/videoN` 或 `/dev/v4l/by-id/` 符号链接。
 
-如果访问 `/dev/video1` 报权限错误，将当前用户加入 `video` 组并重新登录：
+如果自动识别不到 RGB 流，先查看 V4L2 设备及支持的格式：
+
+```bash
+v4l2-ctl --list-devices
+for device in /dev/video[0-9]*; do
+  v4l2-ctl --list-formats-ext -d "$device"
+done
+```
+
+如果视频设备访问权限不足，将当前用户加入 `video` 组并重新登录：
 
 ```bash
 sudo usermod -aG video "$USER"
