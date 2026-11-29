@@ -126,6 +126,6 @@ set_target_properties(astra_camera_node PROPERTIES
 )
 
 install(TARGETS astra_camera_node DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch config rviz DESTINATION share/${PROJECT_NAME})
 
 ament_package()
