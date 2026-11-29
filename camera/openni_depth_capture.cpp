@@ -24,7 +24,11 @@ int main(int argc, char** argv) {
     }
 
     if (OPENNI2_REDIST_DEFAULT[0] != '\0') {
-        setenv("OPENNI2_REDIST", OPENNI2_REDIST_DEFAULT, 0);
+        if (setenv("OPENNI2_REDIST", OPENNI2_REDIST_DEFAULT, 1) != 0) {
+            std::cerr << "Could not set OPENNI2_REDIST to the SDK used at build time.\n";
+            return 1;
+        }
+        std::cerr << "Using OpenNI2 drivers from " << OPENNI2_REDIST_DEFAULT << "\n";
     }
     openni::Status status = openni::OpenNI::initialize();
     if (status != openni::STATUS_OK) {
@@ -94,9 +98,17 @@ int main(int argc, char** argv) {
                         const int width = frame.getWidth();
                         const int height = frame.getHeight();
                         const int stride = frame.getStrideInBytes();
+                        const int data_size = frame.getDataSize();
                         if (width <= 0 || height <= 0 ||
                             stride < width * static_cast<int>(sizeof(std::uint16_t))) {
                             std::cerr << "Invalid depth frame dimensions or stride.\n";
+                            exit_code = 1;
+                        } else if (data_size <
+                                   static_cast<std::int64_t>(height - 1) * stride +
+                                       static_cast<std::int64_t>(width) *
+                                           static_cast<std::int64_t>(
+                                               sizeof(std::uint16_t))) {
+                            std::cerr << "OpenNI depth frame data is shorter than its dimensions and stride.\n";
                             exit_code = 1;
                         } else {
                             std::ofstream output(output_path.c_str(),

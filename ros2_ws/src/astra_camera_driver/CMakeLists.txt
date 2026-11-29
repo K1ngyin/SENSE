@@ -21,43 +21,35 @@ find_package(Threads REQUIRED)
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(OPENNI2_BUNDLE_ROOT "${PROJECT_ROOT}/camera/.sdk_cache/arm64_sdk")
 
-find_path(OPENNI2_INCLUDE_DIR
-  NAMES OpenNI.h
-  HINTS
-    /usr/include/openni2
-    /usr/local/include/openni2
-    /usr/include
-    /usr/local/include
-    "${OPENNI2_BUNDLE_ROOT}"
-  PATH_SUFFIXES openni2 Include Include/openni2
+file(GLOB_RECURSE _openni_headers
+  "${OPENNI2_BUNDLE_ROOT}/OpenNI.h"
+  "${OPENNI2_BUNDLE_ROOT}/*/OpenNI.h"
 )
-
-find_library(OPENNI2_LIBRARY
-  NAMES OpenNI2
-  HINTS
-    /usr/lib
-    /usr/local/lib
-    /usr/lib/aarch64-linux-gnu
-    "${OPENNI2_BUNDLE_ROOT}"
-  PATH_SUFFIXES lib lib64 Redist
-)
-
-if(NOT OPENNI2_INCLUDE_DIR)
-  file(GLOB_RECURSE _openni_headers "${OPENNI2_BUNDLE_ROOT}/*/OpenNI.h")
-  if(_openni_headers)
-    list(GET _openni_headers 0 _openni_header)
-    get_filename_component(OPENNI2_INCLUDE_DIR "${_openni_header}" DIRECTORY)
-  endif()
+if(_openni_headers)
+  list(GET _openni_headers 0 _openni_header)
+  get_filename_component(OPENNI2_INCLUDE_DIR "${_openni_header}" DIRECTORY)
+else()
+  find_path(OPENNI2_INCLUDE_DIR
+    NAMES OpenNI.h
+    HINTS /usr/include/openni2 /usr/local/include/openni2 /usr/include /usr/local/include
+    PATH_SUFFIXES openni2 Include Include/openni2
+  )
 endif()
 
-if(NOT OPENNI2_LIBRARY)
-  file(GLOB_RECURSE _openni_libraries
-    "${OPENNI2_BUNDLE_ROOT}/*/libOpenNI2.so"
-    "${OPENNI2_BUNDLE_ROOT}/*/libOpenNI2.so.*"
+file(GLOB_RECURSE _openni_libraries
+  "${OPENNI2_BUNDLE_ROOT}/libOpenNI2.so"
+  "${OPENNI2_BUNDLE_ROOT}/libOpenNI2.so.*"
+  "${OPENNI2_BUNDLE_ROOT}/*/libOpenNI2.so"
+  "${OPENNI2_BUNDLE_ROOT}/*/libOpenNI2.so.*"
+)
+if(_openni_libraries)
+  list(GET _openni_libraries 0 OPENNI2_LIBRARY)
+else()
+  find_library(OPENNI2_LIBRARY
+    NAMES OpenNI2
+    HINTS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu
+    PATH_SUFFIXES lib lib64 Redist
   )
-  if(_openni_libraries)
-    list(GET _openni_libraries 0 OPENNI2_LIBRARY)
-  endif()
 endif()
 
 if(NOT OPENNI2_INCLUDE_DIR OR NOT OPENNI2_LIBRARY)
@@ -68,9 +60,6 @@ endif()
 # OpenNI loads device plugins from <redist>/OpenNI2/Drivers. Use find rather
 # than a CMake glob because SDK archives may contain multiple nested folders.
 set(OPENNI2_REDIST_DIR "")
-if(DEFINED ENV{OPENNI2_REDIST} AND EXISTS "$ENV{OPENNI2_REDIST}/OpenNI2/Drivers")
-  set(OPENNI2_REDIST_DIR "$ENV{OPENNI2_REDIST}")
-endif()
 find_program(OPENNI2_FIND_EXECUTABLE NAMES find)
 if(NOT OPENNI2_REDIST_DIR AND OPENNI2_FIND_EXECUTABLE)
   execute_process(
@@ -91,6 +80,11 @@ if(NOT OPENNI2_REDIST_DIR AND OPENNI2_FIND_EXECUTABLE)
       endif()
     endforeach()
   endif()
+endif()
+
+if(NOT OPENNI2_REDIST_DIR AND DEFINED ENV{OPENNI2_REDIST} AND
+   EXISTS "$ENV{OPENNI2_REDIST}/OpenNI2/Drivers")
+  set(OPENNI2_REDIST_DIR "$ENV{OPENNI2_REDIST}")
 endif()
 
 if(NOT OPENNI2_REDIST_DIR)

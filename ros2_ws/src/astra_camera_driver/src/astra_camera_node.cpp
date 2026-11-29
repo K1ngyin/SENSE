@@ -290,7 +290,11 @@ class AstraCameraNode final : public rclcpp::Node {
 
   void openOpenNI() {
     if (OPENNI2_REDIST_DEFAULT[0] != '\0') {
-      setenv("OPENNI2_REDIST", OPENNI2_REDIST_DEFAULT, 0);
+      if (setenv("OPENNI2_REDIST", OPENNI2_REDIST_DEFAULT, 1) != 0) {
+        throw std::runtime_error("Could not set OPENNI2_REDIST to the SDK used at build time");
+      }
+      RCLCPP_INFO(get_logger(), "Using OpenNI2 drivers from %s",
+                  OPENNI2_REDIST_DEFAULT);
     }
     const auto status = openni::OpenNI::initialize();
     if (status != openni::STATUS_OK) {
@@ -434,9 +438,17 @@ class AstraCameraNode final : public rclcpp::Node {
     const int width = frame.getWidth();
     const int height = frame.getHeight();
     const int stride = frame.getStrideInBytes();
+    const int data_size = frame.getDataSize();
     if (width <= 0 || height <= 0 || stride < width * 2) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
                             "OpenNI returned invalid depth dimensions or stride");
+      return false;
+    }
+    const auto required_size = static_cast<std::int64_t>(height - 1) * stride +
+        static_cast<std::int64_t>(width) * sizeof(uint16_t);
+    if (data_size < required_size) {
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "OpenNI depth frame data is shorter than its dimensions and stride");
       return false;
     }
 

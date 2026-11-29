@@ -107,7 +107,7 @@ sudo ldconfig
 sudo udevadm control --reload-rules || true
 sudo udevadm trigger || true
 
-HEADER="$(find /usr/include /usr/local/include "$SDK_DIR" \
+HEADER="$(find "$SDK_DIR" /usr/include /usr/local/include \
     -type f -name OpenNI.h -print -quit 2>/dev/null || true)"
 [[ -n "$HEADER" ]] || die "SDK 安装后找不到 OpenNI.h。"
 INCLUDE_DIR="$(dirname -- "$HEADER")"
