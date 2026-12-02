@@ -1,6 +1,6 @@
 # sense_slam
 
-SENSE 小车的 RGB-D SLAM 启动包。启动文件会一起拉起相机、底盘、机器人固定 TF、robot_localization EKF、RTAB-Map RGB-D 视觉里程计和 RTAB-Map 建图节点。
+SENSE 小车的 RGB-D SLAM 启动包。启动文件会一起拉起相机、底盘、机器人固定 TF、robot_localization EKF、RTAB-Map RGB-D 视觉里程计和 RTAB-Map 建图/定位节点。
 
 ## 数据流与坐标系
 
@@ -49,7 +49,7 @@ source /opt/ros/humble/setup.bash
 source ~/project/SENSE/ros2_ws/install/setup.bash
 ```
 
-## 启动建图节点
+## 启动建图节点（默认模式）
 
 建图节点会启动相机、底盘、机器人固定 TF、EKF、RGB-D 视觉里程计和 RTAB-Map；它不会自动启动 RViz。确认小车串口设备路径与启动参数相符，在第一个终端运行：
 
@@ -70,6 +70,7 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 | `port` | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00` | STM32 底盘串口设备 |
 | `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
 | `database_path` | 项目根目录下的 `sense_slam.db` | RTAB-Map 数据库；指定其他路径可保留多份地图 |
+| `localization` | `false` | `true` 时从数据库加载已有地图并纯定位，不写入新地图节点 |
 | `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.20` | 相机相对 `base_link` 的位置，单位米 |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | `0.0` | 相机相对 `base_link` 的姿态，单位弧度 |
 
@@ -84,6 +85,37 @@ ros2 launch sense_slam sense_slam.launch.py \
 ```
 
 停止建图请在第一个终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话；若要开始独立的新地图，请为 `database_path` 指定一个新文件名。
+
+## 在已有地图上定位
+
+先停止其他建图/定位实例，并确认建图时使用的数据库文件存在。使用同一数据库、相机参数和安装位姿启动纯定位模式：
+
+```bash
+ros2 launch sense_slam sense_slam.launch.py \
+  localization:=true \
+  database_path:=/home/ucas/project/SENSE/sense_slam.db
+```
+
+`localization:=true` 会设置 `Mem/IncrementalMemory=false` 并将数据库中的地图节点载入工作内存，因此机器人只在已有地图中定位，不会向数据库添加新地图节点。RViz 仍在单独终端启动，命令见下方。定位需要有效的已有数据库、可用的相机/里程计输入，以及与建图时一致的相机安装位姿。
+
+确认小车在旧地图中定位稳定后，如果希望后续行驶也继续扩图，不要重启节点；另开终端调用 RTAB-Map 的模式切换服务：
+
+```bash
+ros2 service call /rtabmap/set_mode_mapping std_srvs/srv/Empty "{}"
+```
+
+RTAB-Map 会开始创建新的建图 session，并尝试通过回环检测与已有地图关联。需要回到纯定位模式时调用：
+
+```bash
+ros2 service call /rtabmap/set_mode_localization std_srvs/srv/Empty "{}"
+```
+
+可用以下命令检查当前模式和 `map` 坐标系下的位姿：
+
+```bash
+ros2 param get /rtabmap Mem/IncrementalMemory
+ros2 run tf2_ros tf2_echo map base_link
+```
 
 ## 检查节点和话题
 

@@ -5,8 +5,9 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _include(package, launch_file, launch_arguments=None):
@@ -42,6 +43,7 @@ def generate_launch_description():
     camera_params = LaunchConfiguration("camera_params_file")
     chassis_port = LaunchConfiguration("port")
     database_path = LaunchConfiguration("database_path")
+    localization = LaunchConfiguration("localization")
     camera_x = LaunchConfiguration("camera_x")
     camera_y = LaunchConfiguration("camera_y")
     camera_z = LaunchConfiguration("camera_z")
@@ -132,7 +134,15 @@ def generate_launch_description():
                 "qos_camera_info": 2,
                 "wait_for_transform": 0.2,
                 "database_path": database_path,
-                "Mem/IncrementalMemory": "true",
+                "Mem/IncrementalMemory": ParameterValue(
+                    PythonExpression([
+                        "'false' if '", localization, "' == 'true' else 'true'"
+                    ]),
+                    value_type=str,
+                ),
+                "Mem/InitWMWithAllNodes": ParameterValue(
+                    localization, value_type=str
+                ),
                 "Grid/FromDepth": "true",
                 "Grid/3D": "false",
                 "Grid/CellSize": "0.05",
@@ -170,6 +180,13 @@ def generate_launch_description():
                 "database_path",
                 default_value=str(project_root / "sense_slam.db"),
                 description="RTAB-Map database path; defaults to the SENSE project root",
+            ),
+            DeclareLaunchArgument(
+                "localization",
+                default_value="false",
+                description=(
+                    "Use the existing RTAB-Map database for localization instead of mapping"
+                ),
             ),
             DeclareLaunchArgument("camera_x", default_value="0.0"),
             DeclareLaunchArgument("camera_y", default_value="0.0"),
