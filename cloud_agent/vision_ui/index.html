@@ -7,8 +7,10 @@
   <title>SENSE · 机器人任务工作台</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/map.css">
   <script src="/app.js" defer></script>
   <script src="/dashboard.js" defer></script>
+  <script src="/map.js" defer></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -54,10 +56,31 @@
       </div>
       <div class="section-heading"><h2>场景与设备</h2><a class="text-link" href="#connections">查看接入清单 <span aria-hidden="true">↗</span></a></div>
       <div class="monitor-grid">
-        <article class="panel monitor">
-          <div class="panel-head"><h2><svg class="icon"><use href="#map-icon"/></svg>教室地图</h2><span class="badge pending">待接入</span></div>
-          <div class="map-empty"><span class="empty-map-icon"><svg class="icon"><use href="#map-icon"/></svg></span><strong>尚未载入地图</strong></div>
-          <p class="monitor-caption">等待占据栅格地图与同一坐标系下的小车位姿。</p>
+        <article class="panel monitor map-panel" id="map-panel" aria-labelledby="map-heading">
+          <div class="panel-head">
+            <h2 id="map-heading"><svg class="icon"><use href="#map-icon"/></svg>教室实时地图</h2>
+            <div class="map-actions">
+              <span id="map-status" class="badge pending" role="status">正在连接</span>
+              <button id="map-expand" type="button" class="quiet" aria-controls="map-stage" aria-expanded="false">展开视图</button>
+            </div>
+          </div>
+          <div id="map-stage" class="map-stage">
+            <canvas hidden id="map-canvas" role="img" aria-label="二维占据栅格与小车朝向"></canvas>
+            <div id="map-empty" class="map-placeholder">
+              <span class="empty-map-icon"><svg class="icon"><use href="#map-icon"/></svg></span>
+              <strong id="map-placeholder-title">等待首帧地图</strong>
+              <p id="map-placeholder-text">建图端接入后，这里会自动显示教室平面图。</p>
+            </div>
+          </div>
+          <div class="map-legend" aria-label="地图图例">
+            <span><i class="free"></i>空闲</span><span><i class="occupied"></i>占据</span>
+            <span><i class="unknown"></i>未知</span><span><i class="robot"></i>小车朝向</span>
+          </div>
+          <div class="map-details">
+            <p id="map-meta">数据源：建图端二维占据栅格</p>
+            <p id="map-notice" role="status" hidden></p>
+            <p id="map-pose">小车位姿待接入</p>
+          </div>
         </article>
         <article class="panel monitor">
           <div class="panel-head"><h2><svg class="icon"><use href="#image-icon"/></svg>相机画面</h2><span id="sample-tag" class="badge pending">实时流待接入</span></div>
@@ -127,7 +150,7 @@
       <div class="intro page-heading"><h1 id="connections-title">数据接入</h1><p>核对两位队友的交付项，并查看最近一次导入的板端记录。</p></div>
       <div class="workspace-error" role="alert" hidden><span>工作台数据未加载。</span> <button type="button" class="retry-workspace quiet">重新连接</button></div>
       <div class="connection-grid">
-        <article class="panel"><div class="panel-head"><h2><svg class="icon"><use href="#map-icon"/></svg>待对接的接口</h2></div><div id="integrations" class="integration-list"><p class="muted">正在读取清单…</p></div></article>
+        <article class="panel"><div class="panel-head"><h2><svg class="icon"><use href="#map-icon"/></svg>接口接入状态</h2></div><div id="integrations" class="integration-list"><p class="muted">正在读取清单…</p></div></article>
         <article class="panel"><div class="panel-head"><h2><svg class="icon"><use href="#results-icon"/></svg>实机巡检详情</h2><span class="badge">历史记录</span></div><div id="snapshot-detail" class="snapshot-detail"><p class="muted">正在读取巡检记录…</p></div></article>
       </div>
     </section>

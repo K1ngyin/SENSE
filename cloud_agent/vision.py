@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import socket
 import threading
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ import webbrowser
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from . import vision_providers, workbench
+from . import map_feed, vision_providers, workbench
 
 
 UI = Path(__file__).with_name("vision_ui")
@@ -24,6 +25,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
           "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+          "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+          "/map.css": ("map.css", "text/css; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_BODY = 4 * ((MAX_IMAGE + 2) // 3) + 8192
@@ -119,6 +122,8 @@ class VisionServer(ThreadingHTTPServer):
             raise ValueError("载入历史识别记录需要同时指定 --sample。")
         self.job = threading.BoundedSemaphore(1)
         self.task_job = threading.BoundedSemaphore(1)
+        self.map_job = threading.BoundedSemaphore(2)
+        self.map_feed = map_feed.MapFeed()
         super().__init__(("127.0.0.1", port), Handler)
         port = self.server_port
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -161,7 +166,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local_request():
             return
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path in STATIC:
             name, mime = STATIC[path]
             self.send_data(200, mime, (UI / name).read_bytes())
@@ -172,7 +178,17 @@ class Handler(BaseHTTPRequestHandler):
                             "sample_available": self.server.sample is not None,
                             "sample_report_available": self.server.sample_report is not None})
         elif path == "/api/workspace":
-            self.json(200, workbench.workspace_info(self.server.snapshot))
+            self.json(200, workbench.workspace_info(self.server.snapshot, self.server.map_feed.state()))
+        elif path == "/api/map":
+            self.json(200, self.server.map_feed.state())
+        elif path == "/api/map/image":
+            revision = re.fullmatch(r"revision=([0-9]{1,16})", url.query)
+            if not revision:
+                return self.json(400, {"error": "请提供地图修订号 revision。"})
+            image = self.server.map_feed.image(int(revision[1]))
+            if image is None:
+                return self.json(409, {"error": "地图已更新，请重新获取地图状态。"})
+            self.send_data(200, "image/png", image)
         elif path == "/api/sample" and self.server.sample is not None:
             data, mime = self.server.sample
             self.send_data(200, mime, data)
@@ -186,20 +202,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_request():
             return
-        is_task = self.path == "/api/task"
-        if not is_task and self.path != "/api/analyze":
+        routes = {
+            "/api/task": (self.server.task_job, 32_768, workbench.run_demo_instruction),
+            "/api/analyze": (self.server.job, MAX_BODY, lambda body: vision_providers.analyze(*parse_input(body))),
+            "/api/map": (self.server.map_job, 6 * 1024 * 1024, self.server.map_feed.update_map),
+            "/api/map/pose": (self.server.map_job, 8192, self.server.map_feed.update_pose),
+        }
+        if self.path not in routes:
             return self.json(404, {"error": "没有这个接口。"})
+        job, limit, handle = routes[self.path]
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
             return self.json(415, {"error": "请使用 JSON 提交请求。"})
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 10:
             return self.json(400, {"error": "请求长度无效。"})
         size = int(lengths[0])
-        if size > (32_768 if is_task else MAX_BODY):
-            return self.json(413, {"error": "任务指令过长。" if is_task else "图片超过 8 MiB。"})
-        job = self.server.task_job if is_task else self.server.job
+        if size > limit:
+            return self.json(413, {"error": "本次请求超过接口大小限制。"})
         if not job.acquire(blocking=False):
-            return self.json(429, {"error": "正在处理另一个任务，请稍后重试。" if is_task else "正在识别另一张图片，请稍后重试。"})
+            return self.json(429, {"error": "服务正在处理其他请求，请稍后重试。"})
         try:
             raw = self.rfile.read(size)
             if len(raw) != size:
@@ -208,11 +229,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(raw)
             except (ValueError, RecursionError) as exc:
                 raise ValueError("无法读取请求数据。") from exc
-            if is_task:
-                result = workbench.run_demo_instruction(body)
-            else:
-                result = vision_providers.analyze(*parse_input(body))
-            self.json(200, result)
+            self.json(200, handle(body))
+        except map_feed.MapConflict as exc:
+            self.json(409, {"error": str(exc)})
         except ValueError as exc:
             self.json(400, {"error": str(exc)})
         except vision_providers.VisionError as exc:

@@ -11,6 +11,8 @@
   const views = ["overview", "vision", "connections"];
   let connected = false;
   let running = false;
+  let integrationRows = [];
+  let mapStatus = null;
 
   function showView(focusHeading = false) {
     const key = location.hash.slice(1);
@@ -77,18 +79,20 @@
       make("p", "数量为当次采样窗口内收到的消息数。", "muted"));
   }
 
-  function renderIntegrations(rows) {
+  function renderIntegrations() {
     const list = byId("integrations");
     const pending = byId("pending-items");
     list.replaceChildren();
     pending.replaceChildren();
-    for (const row of rows) {
+    for (const row of integrationRows) {
+      const status = mapStatus?.[row.id] ?? row.status;
       const item = make("section", null, "integration");
       const header = make("div", null, "row-head");
-      header.append(make("h3", row.label), make("span", row.status === "waiting" ? "待接入" : row.status, "badge pending"));
+      const received = status === "received";
+      header.append(make("h3", row.label), make("span", received ? "已收到" : "待接入", received ? "badge success" : "badge pending"));
       item.append(header, make("p", row.needs));
       list.append(item);
-      if (row.status === "waiting") {
+      if (!received) {
         const link = make("a", row.label);
         link.href = "#connections";
         link.title = row.needs;
@@ -178,7 +182,8 @@
       if (!response.ok) throw new Error();
       const info = await response.json();
       renderSnapshot(info.snapshot);
-      renderIntegrations(info.integrations);
+      integrationRows = info.integrations;
+      renderIntegrations();
       const presets = byId("presets");
       presets.replaceChildren();
       for (const preset of info.presets) {
@@ -208,6 +213,10 @@
 
   byId("task-form").addEventListener("submit", runTask);
   byId("task-input").addEventListener("input", controls);
+  window.addEventListener("sense-map-status", (event) => {
+    mapStatus = event.detail;
+    if (connected) renderIntegrations();
+  });
   document.querySelectorAll(".retry-workspace").forEach((button) => button.addEventListener("click", loadWorkspace));
   window.addEventListener("hashchange", () => showView(true));
   showView();

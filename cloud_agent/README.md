@@ -32,6 +32,33 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 
 离线自动化测试使用测试回执；在页面中发起的识别使用所选模型实际返回的数据。[Codex 非交互运行](https://developers.openai.com/codex/noninteractive/) · [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)
 
+### 接入实时建图
+
+任务总览的「教室实时地图」显示二维占据栅格，点「展开视图」可放大查看。浏览器在页面可见时约每 2 秒查询状态，栅格图只在版本变化时重新获取。地图采集时间超过 30 秒会标为「上次地图」，位姿超过 10 秒或落在地图外会隐藏车头箭头。显示时间以采集设备与浏览器时钟已同步为前提。服务只在内存中保留最新数据，重启后等待首次推送。
+
+转发程序需能访问工作台的回环地址。若程序运行在 Windows 本机，目标为 `http://127.0.0.1:8765`。若程序运行在香橙派，可在 Windows 通过组内已核验的 SSH 连接建立反向端口转发，例如 `ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18765:127.0.0.1:8765 用户名@香橙派地址`。此时板端转发程序向 `http://127.0.0.1:18765` 提交数据。
+
+| 方向 | 接口 | 内容 |
+|---|---|---|
+| 建图程序 → 工作台 | `POST /api/map` | 每次提交完整栅格，含 `map_version, frame_id, stamp, width, height, resolution, origin, data` |
+| 定位程序 → 工作台 | `POST /api/map/pose` | 可选，含 `map_version, frame_id, stamp, x, y, yaw`。只发送定位有效且已变换到地图坐标系的位姿 |
+| 网页读取 | `GET /api/map` | 返回 `grid` 和 `pose`，缺失项为 `null`。地图元数据中的 `revision` 标识当前栅格图 |
+| 网页读取 | `GET /api/map/image?revision=…` | 返回对应版本 PNG。如果版本刚刚变化，返回 HTTP 409，网页重新取得当前版本 |
+
+建图同学可从 ROS 2 的 `/map` 消息读取 `header.frame_id`、`header.stamp`、`info.width`、`info.height`、`info.resolution`、`info.origin` 和 `data`。原点取第一个栅格左下角位置，`data` 沿 x 方向依次排列后换行。工作台约定 `-1` 为未知，`0` 为空闲，`100` 为占据，中间值按占据程度绘制。如果上游使用其他编码，请先换算。长度须等于宽乘高，最多 1,048,576 格、单边最多 4096 格。[ROS 2 栅格消息](https://github.com/ros2/common_interfaces/blob/humble/nav_msgs/msg/OccupancyGrid.msg) · [地图元数据](https://github.com/ros2/common_interfaces/blob/humble/nav_msgs/msg/MapMetaData.msg)
+
+下面是两种请求体的格式示例，提交时使用 `Content-Type: application/json`。长度单位为米，`resolution` 为米/格，`yaw` 为绕 z 轴逆时针的弧度。时间戳取带时区的采集时间。`map_version` 由组内约定，同一地图连续更新时保持一致，更换地图或重置坐标基准时换用新版本。位姿与当前地图须使用相同的版本和坐标系。若 `/odometry/filtered` 位于 `odom`，先用采集时刻的 TF 变换到 `map`。
+
+```json
+{"map_version":"classroom-A","frame_id":"map","stamp":"2026-12-02T14:00:00+08:00","width":3,"height":2,"resolution":0.1,"origin":{"x":0,"y":0,"yaw":0},"data":[0,0,100,-1,0,100]}
+```
+
+```json
+{"map_version":"classroom-A","frame_id":"map","stamp":"2026-12-02T14:00:01+08:00","x":0.15,"y":0.05,"yaw":1.57}
+```
+
+首次联调先发地图，再发位姿。对照 RViz 检查门口所在位置及车头方向。更新同一地图时使用新的采集时间；换地图后应看见旧车位消失。无效输入返回 HTTP 400，过时或地图不匹配的数据返回 HTTP 409。以上两个写入口只更新网页显示。
+
 ### 队友交付后如何联调
 
 | 页面数据 | 队友需要交付 | 首次联调怎样验收 |
@@ -41,7 +68,7 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 | 物体与排号 | 两人共同确认教室前方、排号来源、物体 ID 和过道停靠点，全部绑定地图版本 | 查询“第三排左侧”时能返回现场可指认的唯一目标，或列出候选 |
 | 真实任务和进度 | 板端 Gateway 接好本地导航，提供接受、途中、到达、阻塞、取消及停止回执 | 先独立验证实车，再接入网页，按同一任务编号核对全过程 |
 
-网页目前的 `GET /api/workspace` 提供历史巡检摘要、待接入项和任务预设，`POST /api/task` 接受 `{"instruction":"…"}`，返回标为 `simulation` 的工具调用记录。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。实时接口接通前，页面相应位置显示待接入。
+网页的 `GET /api/workspace` 提供历史巡检摘要、数据接入状态和任务预设，`POST /api/task` 接受 `{"instruction":"…"}`，返回标为 `simulation` 的工具调用记录。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。地图与位姿可分别接入，缺少数据的区域会显示相应提示。
 
 课程把 **12 月 16 日的检查点**定为“云端任务请求与机器人端的基础交互”。建议先展示一句“查询小车状态”取得带时间的实机回执，再展示“探索会议室，找到会议桌并到桌旁”的多步任务。验收记录要写明回执来自香橙派、软件模拟器，还是开发电脑。项目方案另列完整语义导航、安全降级等五个实施阶段。[第一周概要](../doc/课程文档/第一周.md) · [项目方案](../doc/plan.md) · [硬件接入步骤](../doc/流程记录.md)
 

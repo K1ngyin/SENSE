@@ -76,10 +76,12 @@ def _model_configured():
     return bool(os.environ.get("SENSE_MODEL_URL", "").strip() and os.environ.get("SENSE_MODEL", "").strip())
 
 
-def workspace_info(snapshot):
+def workspace_info(snapshot, map_state=None):
+    map_state = map_state or {}
+    received = {"map": map_state.get("grid") is not None, "pose": map_state.get("pose") is not None}
     return {
         "snapshot": snapshot,
-        "integrations": [{"id": key, "label": label, "status": "waiting", "needs": needs}
+        "integrations": [{"id": key, "label": label, "status": "received" if received.get(key) else "waiting", "needs": needs}
                          for key, label, needs in INTEGRATIONS],
         "presets": [{"id": key, "label": label, "instruction": instruction}
                     for key, label, instruction, _ in PRESETS],

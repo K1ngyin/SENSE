@@ -90,6 +90,42 @@ class VisionHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(data)["default_provider"], "codex")
         self.assertFalse(json.loads(data)["sample_available"])
 
+    def test_map_updates_are_isolated_and_versioned(self):
+        def post(path, obj, **extra_headers):
+            return self.request("POST", path, json.dumps(obj).encode(), {"Content-Type": "application/json", **extra_headers})
+
+        def state():
+            return json.loads(self.request("GET", "/api/map")[1])
+
+        self.assertEqual(state(), {"grid": None, "pose": None})
+        grid = {"map_version": "test-floor", "frame_id": "map", "stamp": "2026-12-01T10:00:00Z",
+                "width": 2, "height": 2, "resolution": 0.1, "origin": {"x": -1, "y": 0, "yaw": 0},
+                "data": [-1, 0, 0, 100]}
+        pose = {"map_version": "test-floor", "frame_id": "map", "stamp": grid["stamp"], "x": -0.9, "y": 0.1, "yaw": 0.5}
+        with patch.object(vision.vision_providers, "analyze") as analyze, patch.object(vision.workbench, "run_demo_instruction") as run:
+            self.assertEqual(post("/api/map", grid, Origin="https://example.org")[0], 403)
+            self.assertEqual(post("/api/map", grid)[0], 200)
+            first = state()["grid"]
+            self.assertNotIn("data", first)
+            code, png = self.request("GET", f"/api/map/image?revision={first['revision']}")
+            self.assertEqual(code, 200)
+            with Image.open(BytesIO(png)) as raster:
+                self.assertEqual(raster.size, (2, 2))
+            self.assertEqual(post("/api/map/pose", {**pose, "frame_id": "odom"})[0], 409)
+            self.assertIsNone(state()["pose"])
+            self.assertEqual(post("/api/map/pose", pose)[0], 200)
+            self.assertEqual(state()["pose"]["x"], -0.9)
+            info = json.loads(self.request("GET", "/api/workspace")[1])
+            self.assertEqual({r["id"] for r in info["integrations"] if r["status"] == "received"}, {"map", "pose"})
+            self.assertEqual(post("/api/map", {**grid, "data": []})[0], 400)
+            self.assertEqual(state()["grid"]["revision"], first["revision"])
+            self.assertEqual(post("/api/map", {**grid, "map_version": "second-floor", "stamp": "2026-12-01T10:01:00Z"})[0], 200)
+            self.assertIsNone(state()["pose"])
+            self.assertEqual(self.request("GET", f"/api/map/image?revision={first['revision']}")[0], 409)
+            self.assertEqual(self.request("GET", "/api/map/image?revision=oops")[0], 400)
+            analyze.assert_not_called()
+            run.assert_not_called()
+
     def test_dashboard_starts_without_board_or_model(self):
         code, data = self.request("GET", "/api/workspace")
         self.assertEqual(code, 200)
