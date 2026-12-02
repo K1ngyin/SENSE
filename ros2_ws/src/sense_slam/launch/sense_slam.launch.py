@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -38,6 +39,10 @@ def _find_project_root(package_share):
 def generate_launch_description():
     slam_share = get_package_share_directory("sense_slam")
     project_root = _find_project_root(slam_share)
+    maps_dir = project_root / "maps"
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    default_database_path = maps_dir / f"sense_slam_{timestamp}.db"
     ekf_config = os.path.join(slam_share, "config", "ekf.yaml")
 
     camera_params = LaunchConfiguration("camera_params_file")
@@ -141,7 +146,7 @@ def generate_launch_description():
                     value_type=str,
                 ),
                 "Mem/InitWMWithAllNodes": ParameterValue(
-                    localization, value_type=str
+                    "true", value_type=str
                 ),
                 "Grid/FromDepth": "true",
                 "Grid/3D": "false",
@@ -178,8 +183,11 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "database_path",
-                default_value=str(project_root / "sense_slam.db"),
-                description="RTAB-Map database path; defaults to the SENSE project root",
+                default_value=str(default_database_path),
+                description=(
+                    "RTAB-Map database path; defaults to a timestamped database "
+                    "under the project maps directory"
+                ),
             ),
             DeclareLaunchArgument(
                 "localization",

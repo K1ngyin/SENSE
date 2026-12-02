@@ -35,6 +35,7 @@ camera/openni_depth_capture
 # RTAB-Map database and SQLite sidecar files
 /sense_slam.db
 /sense_slam.db-*
+/maps/
 
 .vscode/
 camera/install_astra_openni_wsl.sh

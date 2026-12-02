@@ -57,7 +57,7 @@ source ~/project/SENSE/ros2_ws/install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py
 ```
 
-启动文件默认使用串口 `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00`，并将 RTAB-Map 数据库写入项目根目录 `sense_slam.db`。串口设备不同时可覆盖 `port`：
+启动文件默认使用串口 `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00`，并为每次启动新建独立地图数据库，放在项目根目录的 `maps/` 文件夹中，文件名为 `sense_slam_年月日_时分秒_微秒.db`。因此每次默认启动都会从空地图开始；RViz2 显示当前运行中的新地图。`maps/` 已加入 Git 忽略规则。串口设备不同时可覆盖 `port`：
 
 ```bash
 ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
@@ -69,7 +69,7 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 |---|---:|---|
 | `port` | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00` | STM32 底盘串口设备 |
 | `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
-| `database_path` | 项目根目录下的 `sense_slam.db` | RTAB-Map 数据库；指定其他路径可保留多份地图 |
+| `database_path` | `maps/sense_slam_<启动时间戳>.db` | RTAB-Map 数据库；指定已有数据库可在该地图上继续建图 |
 | `localization` | `false` | `true` 时从数据库加载已有地图并纯定位，不写入新地图节点 |
 | `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.10` | 相机相对 `base_link` 的位置，单位米 |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | `0.0` | 相机相对 `base_link` 的姿态，单位弧度 |
@@ -79,12 +79,12 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 ```bash
 ros2 launch sense_slam sense_slam.launch.py \
   port:=/dev/ttyUSB0 \
-  database_path:=/home/ucas/maps/test_mapping.db \
+  database_path:=/home/ucas/project/SENSE/maps/sense_slam_20261202_153000_000000.db \
   camera_x:=0.10 camera_y:=0.0 camera_z:=0.25 \
   camera_roll:=0.0 camera_pitch:=0.0 camera_yaw:=0.0
 ```
 
-停止建图请在第一个终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话；若要开始独立的新地图，请为 `database_path` 指定一个新文件名。
+停止建图请在第一个终端按 `Ctrl+C`。数据库会保存 RTAB-Map 会话。下一次启动时省略 `database_path` 会新建地图；若要从已有地图继续建图，请显式指定对应数据库文件，并保持 `localization:=false`（默认值）。建图模式会将已有地图节点载入工作内存，以便在该数据库上继续建图。
 
 ## 在已有地图上定位
 
@@ -93,7 +93,7 @@ ros2 launch sense_slam sense_slam.launch.py \
 ```bash
 ros2 launch sense_slam sense_slam.launch.py \
   localization:=true \
-  database_path:=/home/ucas/project/SENSE/sense_slam.db
+  database_path:=/home/ucas/project/SENSE/maps/sense_slam_20261202_153000_000000.db
 ```
 
 `localization:=true` 会设置 `Mem/IncrementalMemory=false` 并将数据库中的地图节点载入工作内存，因此机器人只在已有地图中定位，不会向数据库添加新地图节点。RViz 仍在单独终端启动，命令见下方。定位需要有效的已有数据库、可用的相机/里程计输入，以及与建图时一致的相机安装位姿。
