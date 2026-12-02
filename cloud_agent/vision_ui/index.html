@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SENSE · 机器人任务工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/app.js" defer></script>
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="image-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 4.5-4.5 3.5 3.5 4.5-5 4 5"/></symbol>
+      <symbol id="upload-icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+      <symbol id="results-icon" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5zM9 9h4m-4 4h6m-6 4h6"/></symbol>
+      <symbol id="scan-icon" viewBox="0 0 24 24"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4m-10 0H3v-4M2 12h20"/></symbol>
+      <symbol id="lock-icon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+      <symbol id="map-icon" viewBox="0 0 24 24"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></symbol>
+      <symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+      <symbol id="pulse-icon" viewBox="0 0 24 24"><path d="M2 13h5l3-8 4 14 3-8 2 2h3"/></symbol>
+      <symbol id="terminal-icon" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    </defs>
+  </svg>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#overview" aria-label="SENSE 任务总览"><span class="brand-mark" aria-hidden="true"><i></i></span>SENSE</a>
+      <nav class="main-nav" aria-label="工作台导航">
+        <a href="#overview" aria-current="page">任务总览</a><a href="#vision">图像识别</a><a href="#connections">数据接入</a>
+      </nav>
+      <span id="service-status" class="service-status" role="status">正在连接本机服务</span>
+    </div>
+  </header>
+  <main>
+    <section id="view-overview" class="page-view" aria-labelledby="overview-title">
+      <div class="intro page-heading"><h1 id="overview-title">机器人任务工作台</h1><p>在模拟环境试运行指令，查看香橙派的场景与巡检记录。</p></div>
+      <div class="workspace-error" role="alert" hidden><span>工作台数据未加载。</span> <button type="button" class="retry-workspace quiet">重新连接</button></div>
+      <div class="command-grid">
+        <article class="command-card">
+          <div class="command-head"><h2><svg class="icon"><use href="#terminal-icon"/></svg>任务指令</h2><span class="sim-pill">模拟模式</span></div>
+          <form id="task-form">
+            <label for="task-input">让机器人做什么？</label>
+            <textarea id="task-input" rows="2" maxlength="300" placeholder="例如：探索会议室，找到会议桌并到桌旁" required></textarea>
+            <div id="presets" class="presets" aria-label="可试用的指令"></div>
+            <div class="command-foot"><p id="task-help">模拟任务在本机执行。</p><button type="submit" id="run-task" disabled>运行模拟<svg class="icon"><use href="#arrow-icon"/></svg></button></div>
+          </form>
+        </article>
+        <article class="panel receipt-panel">
+          <div class="panel-head"><h2><svg class="icon"><use href="#pulse-icon"/></svg>任务回执</h2><span id="task-state" class="badge">待运行</span></div>
+          <div id="task-receipt" aria-live="polite"><div class="receipt-empty"><span class="receipt-icon"><svg class="icon"><use href="#pulse-icon"/></svg></span><h3>等待第一条任务</h3><p>运行后可查看调用了哪些工具，以及执行结果。</p></div></div>
+        </article>
+      </div>
+      <div class="section-heading"><h2>场景与设备</h2><a class="text-link" href="#connections">查看接入清单 <span aria-hidden="true">↗</span></a></div>
+      <div class="monitor-grid">
+        <article class="panel monitor">
+          <div class="panel-head"><h2><svg class="icon"><use href="#map-icon"/></svg>教室地图</h2><span class="badge pending">待接入</span></div>
+          <div class="map-empty"><span class="empty-map-icon"><svg class="icon"><use href="#map-icon"/></svg></span><strong>尚未载入地图</strong></div>
+          <p class="monitor-caption">等待占据栅格地图与同一坐标系下的小车位姿。</p>
+        </article>
+        <article class="panel monitor">
+          <div class="panel-head"><h2><svg class="icon"><use href="#image-icon"/></svg>相机画面</h2><span id="sample-tag" class="badge pending">实时流待接入</span></div>
+          <div class="sample-preview"><img id="overview-sample" alt="本机保存的历史 RGB 样片" hidden><div id="sample-empty"><svg class="icon"><use href="#image-icon"/></svg><strong>等待相机画面</strong></div></div>
+          <div class="monitor-caption caption-action"><span id="sample-description">可上传单张 RGB 照片。</span><a class="text-link" href="#vision">图像识别 ↗</a></div>
+        </article>
+        <article class="panel monitor history-card">
+          <div class="panel-head"><h2><svg class="icon"><use href="#results-icon"/></svg>板端巡检</h2><span class="badge">历史记录</span></div>
+          <div id="snapshot-summary"><p class="muted">正在读取巡检记录…</p></div>
+          <div class="monitor-caption caption-action"><span>实机只读记录</span><a class="text-link" href="#connections">查看详情 ↗</a></div>
+        </article>
+      </div>
+      <div id="pending-summary" class="pending-summary" hidden><strong>待接入</strong><div id="pending-items"></div></div>
+    </section>
+    <section id="view-vision" class="page-view" aria-labelledby="vision-title" hidden>
+    <div class="intro page-heading">
+      <span class="connection" id="connection" role="status"><i></i><span id="connection-text">正在连接识别服务</span></span>
+      <h1 id="vision-title">教室场景识别</h1>
+      <p>选择一张照片，让视觉 Agent 描述画面，列出可见物体与判断依据。</p>
+    </div>
+    <div class="workspace">
+      <section class="panel input-panel" aria-labelledby="image-heading">
+        <div class="panel-head">
+          <h2 id="image-heading"><svg class="icon"><use href="#image-icon"/></svg>场景图像</h2>
+          <div class="head-actions">
+            <button class="quiet" type="button" id="sample-btn" hidden>载入本机样片</button>
+            <button class="quiet" type="button" id="replace-btn" hidden>更换图片</button>
+          </div>
+        </div>
+        <input type="file" accept="image/jpeg,image/png" id="file-input" hidden>
+        <div class="preview" id="dropzone">
+          <img id="photo" alt="待识别的原始图像" hidden>
+          <div class="preview-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="empty-preview" id="empty-preview">
+            <svg class="photo-symbol icon" aria-hidden="true"><use href="#image-icon"/></svg>
+            <strong>将图片拖到这里</strong>
+            <span>JPEG 或 PNG，最大 8 MiB</span>
+            <button type="button" class="choose" id="choose-btn"><svg class="icon"><use href="#upload-icon"/></svg>选择图片</button>
+          </div>
+        </div>
+        <p class="file-meta" id="file-meta" hidden></p>
+        <button type="button" class="quiet report-link" id="sample-report-btn" hidden>查看样片识别记录</button>
+        <p class="image-error" id="image-error" role="alert" hidden></p>
+        <form id="analysis-form">
+          <div class="field">
+            <label for="provider">识别模型</label>
+            <select id="provider" disabled aria-describedby="provider-detail"><option>正在读取模型选项…</option></select>
+            <p class="detail" id="provider-detail"></p>
+          </div>
+          <div class="field">
+            <label for="question">想了解画面的什么？</label>
+            <textarea id="question" maxlength="300" rows="2">画面里能看到哪些物体？</textarea>
+          </div>
+          <button class="analyze" type="submit" id="analyze-btn" disabled><svg class="icon"><use href="#scan-icon"/></svg><span id="analyze-label">开始识别</span></button>
+          <p class="privacy"><svg class="icon"><use href="#lock-icon"/></svg>点击开始后，图片和问题才会发送给所选服务。</p>
+        </form>
+      </section>
+      <section class="panel result-panel" aria-labelledby="result-heading">
+        <div class="panel-head"><h2 id="result-heading"><svg class="icon"><use href="#results-icon"/></svg>语义分析</h2><span id="result-tag" class="result-tag" hidden></span></div>
+        <div id="results" aria-live="polite">
+          <div class="result-placeholder"><span class="result-emblem"><svg class="icon"><use href="#results-icon"/></svg></span><h3>等待识别</h3><p>选择图像后，点击「开始识别」。</p></div>
+        </div>
+      </section>
+    </div>
+    </section>
+    <section id="view-connections" class="page-view" aria-labelledby="connections-title" hidden>
+      <div class="intro page-heading"><h1 id="connections-title">数据接入</h1><p>核对两位队友的交付项，并查看最近一次导入的板端记录。</p></div>
+      <div class="workspace-error" role="alert" hidden><span>工作台数据未加载。</span> <button type="button" class="retry-workspace quiet">重新连接</button></div>
+      <div class="connection-grid">
+        <article class="panel"><div class="panel-head"><h2><svg class="icon"><use href="#map-icon"/></svg>待对接的接口</h2></div><div id="integrations" class="integration-list"><p class="muted">正在读取清单…</p></div></article>
+        <article class="panel"><div class="panel-head"><h2><svg class="icon"><use href="#results-icon"/></svg>实机巡检详情</h2><span class="badge">历史记录</span></div><div id="snapshot-detail" class="snapshot-detail"><p class="muted">正在读取巡检记录…</p></div></article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

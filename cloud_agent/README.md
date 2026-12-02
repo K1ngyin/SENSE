@@ -1,5 +1,48 @@
 # SENSE 云端 Agent 与三人联调
 
+## 机器人云端 Agent 工作台
+
+在自己的电脑上即可演示任务编排和图片问答。任务区调用仓库里的内存模拟器，每次请求独立开始。选择预设或输入支持的指令，可以查看每一步调用的工具和最终回执；模拟运行只在本机执行。图像识别区使用你选定的图片和模型回答“画面里有什么”，并列出可见物体、数量、依据及不确定之处。
+
+在 **Windows 本机**的 SENSE 仓库根目录执行以下命令。已有 Pillow 的电脑可以直接执行第二行。
+
+```powershell
+python -m pip install -r cloud_agent/requirements-vision.txt
+python -m cloud_agent.vision --open
+```
+
+浏览器打开 http://127.0.0.1:8765/ 。先运行一条模拟任务，查看工具调用记录。图像识别支持选择或拖入 JPEG/PNG（最大 8 MiB），点击识别后才会将图片和问题发送给所选服务。服务会校正图片方向、移除元数据并缩放过大的图片。网页监听本机回环地址。
+
+| 识别方式 | 本机准备 | 使用场景 |
+|---|---|---|
+| Codex 本机登录 | 安装支持图片输入的 Codex CLI，并完成 `codex login`。如果终端找不到 CLI，可在启动服务前用 `SENSE_CODEX_PATH` 指定 codex.exe 完整路径。 | 用 Codex 已有登录进行单机课程演示。 |
+| OpenAI Responses API | 在服务进程环境中配置 `OPENAI_API_KEY`；可选 `SENSE_VISION_MODEL` 指定支持图片与结构化输出的 OpenAI 模型。 | 独立应用使用开发者 API；密钥保存在服务端。 |
+
+在已安装 Codex 桌面版的 Windows 上，可以用下面的命令获得随附的 CLI 路径：
+
+```powershell
+$env:SENSE_CODEX_PATH = Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app\resources\codex.exe'
+```
+
+本组开发电脑保存了一张板端 RGB 样片、这张样片的 Codex 识别回执，以及一份 12 月 2 日的 ROS 2 巡检。用下面的命令可同时加载这些资料。查看样片的已有回执无需重新调用模型，服务会核对原图的 SHA-256。巡检时间、节点名称及采样消息数都取自当时的记录。这些本地文件位于 Git 忽略的目录中。其他电脑可以省略三个文件参数，再从页面选择自己的图片。按 `Ctrl+C` 结束前台服务。
+
+```powershell
+python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.png" --snapshot "doc/tmp/scene-vision/ros-inventory-20261202-140037.json" --sample-report "doc/tmp/scene-vision/sample-report.json" --open
+```
+
+离线自动化测试使用测试回执；在页面中发起的识别使用所选模型实际返回的数据。[Codex 非交互运行](https://developers.openai.com/codex/noninteractive/) · [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)
+
+### 队友交付后如何联调
+
+| 页面数据 | 队友需要交付 | 首次联调怎样验收 |
+|---|---|---|
+| 地图与车位 | 建图同学提供地图栅格、分辨率、原点、地图版本，以及同一地图下的小车位姿和时间 | 对照 RViz，用同一时刻的位姿检查网页上的位置和方向 |
+| 实时画面与 YOLO | 感知同学提供带帧标识的 RGB 缩略图、同帧检测框、类别、置信度和标注坐标约定 | 用一帧实拍图核对框的位置，另外测试空检测和过期帧 |
+| 物体与排号 | 两人共同确认教室前方、排号来源、物体 ID 和过道停靠点，全部绑定地图版本 | 查询“第三排左侧”时能返回现场可指认的唯一目标，或列出候选 |
+| 真实任务和进度 | 板端 Gateway 接好本地导航，提供接受、途中、到达、阻塞、取消及停止回执 | 先独立验证实车，再接入网页，按同一任务编号核对全过程 |
+
+网页目前的 `GET /api/workspace` 提供历史巡检摘要、待接入项和任务预设，`POST /api/task` 接受 `{"instruction":"…"}`，返回标为 `simulation` 的工具调用记录。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。实时接口接通前，页面相应位置显示待接入。
+
 课程把 **12 月 16 日的检查点**定为“云端任务请求与机器人端的基础交互”。建议先展示一句“查询小车状态”取得带时间的实机回执，再展示“探索会议室，找到会议桌并到桌旁”的多步任务。验收记录要写明回执来自香橙派、软件模拟器，还是开发电脑。项目方案另列完整语义导航、安全降级等五个实施阶段。[第一周概要](../doc/课程文档/第一周.md) · [项目方案](../doc/plan.md) · [硬件接入步骤](../doc/流程记录.md)
 
 ## 项目从接线到验收
@@ -28,7 +71,7 @@
 
 ## 在本机运行你的部分
 
-从仓库根目录执行。Python 3.10 及以上版本即可；本模块仅使用标准库。
+从仓库根目录执行。命令行 Agent 使用 Python 3.10 及以上版本的标准库；完整工作台及其图片测试还需要安装上面的 Pillow 依赖。
 
 ```powershell
 python -m unittest discover -s cloud_agent -p "test_*.py" -v
