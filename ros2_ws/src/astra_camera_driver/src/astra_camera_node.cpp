@@ -65,7 +65,7 @@ class AstraCameraNode final : public rclcpp::Node {
     }
     request_registration_ = declare_parameter<bool>("depth_to_color", true);
     depth_mirror_ = declare_parameter<bool>("depth_mirror", false);
-    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 40.0);
+    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 20.0);
     color_frame_id_ = declare_parameter<std::string>(
         "color_frame_id", "camera_color_optical_frame");
     depth_frame_id_ = declare_parameter<std::string>(
@@ -171,6 +171,8 @@ class AstraCameraNode final : public rclcpp::Node {
     cv::Mat image;
     SteadyClock::time_point received_at;
   };
+
+  static constexpr std::size_t kColorQueueLimit = 12;
 
   static bool supportsFrameSize(int fd, uint32_t pixel_format,
                                 uint32_t width, uint32_t height) {
@@ -627,12 +629,24 @@ class AstraCameraNode final : public rclcpp::Node {
       }
 
       ColorSample sample{std::move(color_bgr), SteadyClock::now()};
+      bool dropped_oldest = false;
+      std::uint64_t queue_drops = 0;
       {
         std::lock_guard<std::mutex> lock(color_frames_mutex_);
-        color_frames_.push_back(std::move(sample));
-        while (color_frames_.size() > 90) {
+        if (color_frames_.size() >= kColorQueueLimit) {
           color_frames_.pop_front();
+          ++color_queue_drops_;
+          dropped_oldest = true;
+          queue_drops = color_queue_drops_;
         }
+        color_frames_.push_back(std::move(sample));
+      }
+      if (dropped_oldest) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000,
+            "RGB matching queue is full; dropping oldest frame "
+            "(total queue drops=%lu, queue limit=%zu)",
+            static_cast<unsigned long>(queue_drops), kColorQueueLimit);
       }
       color_frames_cv_.notify_one();
     }
@@ -643,13 +657,32 @@ class AstraCameraNode final : public rclcpp::Node {
                              SteadyClock::time_point& color_received_at,
                              double& skew_ms) {
     std::unique_lock<std::mutex> lock(color_frames_mutex_);
-    color_frames_cv_.wait_for(
-        lock, std::chrono::milliseconds(75), [this, target]() {
+    const auto tolerance = std::chrono::duration_cast<SteadyClock::duration>(
+        std::chrono::duration<double, std::milli>(sync_tolerance_ms_));
+    const auto earliest_candidate_at = target - tolerance;
+    const auto latest_candidate_at = target + tolerance;
+    const bool matching_window_complete = color_frames_cv_.wait_for(
+        lock, std::chrono::milliseconds(75), [this, latest_candidate_at]() {
           return !running_.load() ||
               (!color_frames_.empty() &&
-               color_frames_.back().received_at >= target);
+               color_frames_.back().received_at >= latest_candidate_at);
         });
     if (!running_.load() || color_frames_.empty()) {
+      return false;
+    }
+    if (!matching_window_complete) {
+      while (!color_frames_.empty() &&
+             color_frames_.front().received_at < earliest_candidate_at) {
+        color_frames_.pop_front();
+      }
+      return false;
+    }
+    while (!color_frames_.empty() &&
+           color_frames_.front().received_at < earliest_candidate_at) {
+      color_frames_.pop_front();
+    }
+    if (color_frames_.empty() ||
+        color_frames_.front().received_at > latest_candidate_at) {
       return false;
     }
 
@@ -666,6 +699,9 @@ class AstraCameraNode final : public rclcpp::Node {
         best_delta = delta;
         best_abs_delta = abs_delta;
       }
+    }
+    if (best_abs_delta > tolerance) {
+      return false;
     }
 
     color_received_at = color_frames_[best_index].received_at;
@@ -690,8 +726,18 @@ class AstraCameraNode final : public rclcpp::Node {
       double skew_ms = 0.0;
       if (!takeNearestColorFrame(depth_received_at, color_bgr,
                                  color_received_at, skew_ms)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000,
+            "No RGB frame was available within the %.1f ms receive-time "
+            "matching window; dropping depth frame",
+            sync_tolerance_ms_);
         continue;
       }
+      RCLCPP_INFO_THROTTLE(
+          get_logger(), *get_clock(), 5000,
+          "Matched RGB/depth pair: receive-time skew=%.2f ms "
+          "(limit=%.1f ms)",
+          std::abs(skew_ms), sync_tolerance_ms_);
       if (std::abs(skew_ms) > sync_tolerance_ms_) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "Dropping RGB/depth pair with %.1f ms receive-time skew (limit %.1f ms)",
@@ -770,7 +816,7 @@ class AstraCameraNode final : public rclcpp::Node {
   int width_{640};
   int height_{480};
   double fps_{30.0};
-  double sync_tolerance_ms_{40.0};
+  double sync_tolerance_ms_{20.0};
   bool request_registration_{true};
   bool registration_active_{false};
   bool software_registration_active_{false};
@@ -801,6 +847,7 @@ class AstraCameraNode final : public rclcpp::Node {
   std::mutex color_frames_mutex_;
   std::condition_variable color_frames_cv_;
   std::deque<ColorSample> color_frames_;
+  std::uint64_t color_queue_drops_{0};
 };
 
 int main(int argc, char** argv) {
