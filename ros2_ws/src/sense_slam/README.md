@@ -26,7 +26,7 @@ map -> odom -> base_link
                     └── camera_link -> camera_color_optical_frame -> camera_depth_optical_frame
 ```
 
-相机安装位姿默认是临时值：`camera_x/y/roll/pitch/yaw=0`，`camera_z=0.20` 米。安装相机后，请测量外参并通过启动参数更新。
+相机安装位姿默认是临时值：`camera_x/y/roll/pitch/yaw=0`，`camera_z=0.10` 米（10 cm）。安装相机后，请测量外参并通过启动参数更新。
 
 ## 环境与构建
 
@@ -71,7 +71,7 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 | `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
 | `database_path` | 项目根目录下的 `sense_slam.db` | RTAB-Map 数据库；指定其他路径可保留多份地图 |
 | `localization` | `false` | `true` 时从数据库加载已有地图并纯定位，不写入新地图节点 |
-| `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.20` | 相机相对 `base_link` 的位置，单位米 |
+| `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.10` | 相机相对 `base_link` 的位置，单位米 |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | `0.0` | 相机相对 `base_link` 的姿态，单位弧度 |
 
 例如指定串口、独立数据库和相机安装位姿：

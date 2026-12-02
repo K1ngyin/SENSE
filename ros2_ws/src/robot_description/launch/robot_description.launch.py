@@ -47,7 +47,7 @@ def generate_launch_description():
                     default_value=(
                         "-1.57079632679"
                         if name == "imu_yaw"
-                        else "0.20"
+                        else "0.10"
                         if name == "camera_z"
                         else "0.0"
                     ),

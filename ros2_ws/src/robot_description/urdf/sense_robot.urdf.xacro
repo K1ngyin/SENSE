@@ -9,7 +9,7 @@
     Z up. The default -90 degree yaw maps that frame to base_link. Verify the
     firmware's final output axes with live data before relying on IMU fusion.
 
-    The camera is not installed yet. camera_z=0.20 m and zero mount angles are
+    The camera is not installed yet. camera_z=0.10 m and zero mount angles are
     provisional launch defaults; replace them with measurements after mounting.
   -->
   <xacro:arg name="imu_x" default="0.0"/>
@@ -21,7 +21,7 @@
 
   <xacro:arg name="camera_x" default="0.0"/>
   <xacro:arg name="camera_y" default="0.0"/>
-  <xacro:arg name="camera_z" default="0.20"/>
+  <xacro:arg name="camera_z" default="0.10"/>
   <xacro:arg name="camera_roll" default="0.0"/>
   <xacro:arg name="camera_pitch" default="0.0"/>
   <xacro:arg name="camera_yaw" default="0.0"/>
