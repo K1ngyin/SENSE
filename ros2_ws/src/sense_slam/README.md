@@ -70,19 +70,21 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 |---|---|---|
 | `port` | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00` | STM32 底盘串口设备 |
 | `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
-| `database_path` | `maps/sense_slam_<启动时间戳>.db` | RTAB-Map 数据库；指定已有数据库可继续在该地图上建图 |
+| `database_path` | `maps/<启动时间戳>/sense_slam_<启动时间戳>.db` | RTAB-Map 数据库；指定已有数据库可继续在该地图上建图 |
 | `localization` | `false` | `true` 时在已有地图上纯定位，不添加地图节点 |
 | `camera_x`, `camera_y`, `camera_z` | `0.0`, `0.0`, `0.10` | 相机相对 `base_link` 的位置，单位米 |
 | `camera_roll`, `camera_pitch`, `camera_yaw` | `0.0` | 相机相对 `base_link` 的姿态，单位弧度 |
 
-每次省略 `database_path` 启动时，程序会在项目根目录 `maps/` 下创建一个新数据库，命名为 `sense_slam_年月日_时分秒_微秒.db`，从空地图开始。该文件夹已加入 Git 忽略规则。若要继续已有地图的建图，请传入那个数据库的完整路径，并保持 `localization:=false`：
+每次启动都会在项目根目录 `maps/年月日_时分秒_微秒/` 下新建本次运行文件夹，包含 `logs/` 节点日志目录和地图数据库。省略 `database_path` 时，数据库为同目录下的 `sense_slam_年月日_时分秒_微秒.db`，从空地图开始。`maps/` 整体已加入 Git 忽略规则。
+
+若要继续已有地图的建图，请传入那个数据库的完整路径，并保持 `localization:=false`。本次节点日志仍写入新建的运行文件夹，数据库继续写入指定的原数据库：
 
 ```bash
 cd ~/project/SENSE/ros2_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py \
-  database_path:=$HOME/project/SENSE/maps/sense_slam_20261202_153000_000000.db \
+  database_path:=$HOME/project/SENSE/maps/20261202_153000_000000/sense_slam_20261202_153000_000000.db \
   port:=/dev/ttyUSB0
 ```
 
@@ -162,7 +164,7 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py \
   localization:=true \
-  database_path:=$HOME/project/SENSE/maps/sense_slam_20261202_153000_000000.db
+  database_path:=$HOME/project/SENSE/maps/20261202_153000_000000/sense_slam_20261202_153000_000000.db
 ```
 
 `localization:=true` 会设置 `Mem/IncrementalMemory=false`，并将数据库地图载入工作内存；此模式只在已有地图中定位，不会添加地图节点。定位需要有效数据库、正常的相机和里程计输入，以及与建图时一致的相机安装位姿。定位期间，可按第 4 节的命令在另一终端启动 RViz2。

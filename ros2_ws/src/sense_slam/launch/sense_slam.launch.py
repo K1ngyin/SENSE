@@ -4,7 +4,11 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    SetEnvironmentVariable,
+)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -42,7 +46,10 @@ def generate_launch_description():
     maps_dir = project_root / "maps"
     maps_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    default_database_path = maps_dir / f"sense_slam_{timestamp}.db"
+    run_dir = maps_dir / timestamp
+    logs_dir = run_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    default_database_path = run_dir / f"sense_slam_{timestamp}.db"
     ekf_config = os.path.join(slam_share, "config", "ekf.yaml")
 
     camera_params = LaunchConfiguration("camera_params_file")
@@ -165,6 +172,7 @@ def generate_launch_description():
 
     return LaunchDescription(
         [
+            SetEnvironmentVariable("ROS_LOG_DIR", str(logs_dir)),
             DeclareLaunchArgument(
                 "port",
                 default_value=(
