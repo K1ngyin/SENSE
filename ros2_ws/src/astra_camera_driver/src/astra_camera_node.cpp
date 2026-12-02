@@ -22,12 +22,15 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -133,13 +136,18 @@ class AstraCameraNode final : public rclcpp::Node {
     openOpenNI();
     openColorCamera();
     running_.store(true);
+    color_capture_thread_ = std::thread(&AstraCameraNode::colorCaptureLoop, this);
     capture_thread_ = std::thread(&AstraCameraNode::captureLoop, this);
   }
 
   ~AstraCameraNode() override {
     running_.store(false);
+    color_frames_cv_.notify_all();
     if (capture_thread_.joinable()) {
       capture_thread_.join();
+    }
+    if (color_capture_thread_.joinable()) {
+      color_capture_thread_.join();
     }
     if (color_capture_.isOpened()) {
       color_capture_.release();
@@ -158,6 +166,11 @@ class AstraCameraNode final : public rclcpp::Node {
 
  private:
   using SteadyClock = std::chrono::steady_clock;
+
+  struct ColorSample {
+    cv::Mat image;
+    SteadyClock::time_point received_at;
+  };
 
   static bool supportsFrameSize(int fd, uint32_t pixel_format,
                                 uint32_t width, uint32_t height) {
@@ -603,6 +616,67 @@ class AstraCameraNode final : public rclcpp::Node {
     return true;
   }
 
+  void colorCaptureLoop() {
+    while (running_.load() && rclcpp::ok()) {
+      cv::Mat color_bgr;
+      if (!color_capture_.read(color_bgr) || color_bgr.empty()) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                             "No RGB frame received from %s", video_device_.c_str());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        continue;
+      }
+
+      ColorSample sample{std::move(color_bgr), SteadyClock::now()};
+      {
+        std::lock_guard<std::mutex> lock(color_frames_mutex_);
+        color_frames_.push_back(std::move(sample));
+        while (color_frames_.size() > 90) {
+          color_frames_.pop_front();
+        }
+      }
+      color_frames_cv_.notify_one();
+    }
+  }
+
+  bool takeNearestColorFrame(SteadyClock::time_point target,
+                             cv::Mat& color_bgr,
+                             SteadyClock::time_point& color_received_at,
+                             double& skew_ms) {
+    std::unique_lock<std::mutex> lock(color_frames_mutex_);
+    color_frames_cv_.wait_for(
+        lock, std::chrono::milliseconds(75), [this, target]() {
+          return !running_.load() ||
+              (!color_frames_.empty() &&
+               color_frames_.back().received_at >= target);
+        });
+    if (!running_.load() || color_frames_.empty()) {
+      return false;
+    }
+
+    std::size_t best_index = 0;
+    auto best_delta = color_frames_.front().received_at - target;
+    auto best_abs_delta = best_delta < SteadyClock::duration::zero()
+        ? -best_delta : best_delta;
+    for (std::size_t index = 1; index < color_frames_.size(); ++index) {
+      const auto delta = color_frames_[index].received_at - target;
+      const auto abs_delta = delta < SteadyClock::duration::zero()
+          ? -delta : delta;
+      if (abs_delta < best_abs_delta) {
+        best_index = index;
+        best_delta = delta;
+        best_abs_delta = abs_delta;
+      }
+    }
+
+    color_received_at = color_frames_[best_index].received_at;
+    color_bgr = std::move(color_frames_[best_index].image);
+    skew_ms = std::chrono::duration<double, std::milli>(best_delta).count();
+    for (std::size_t index = 0; index <= best_index; ++index) {
+      color_frames_.pop_front();
+    }
+    return true;
+  }
+
   void captureLoop() {
     while (running_.load() && rclcpp::ok()) {
       cv::Mat depth_mm;
@@ -612,18 +686,16 @@ class AstraCameraNode final : public rclcpp::Node {
       }
 
       cv::Mat color_bgr;
-      if (!color_capture_.read(color_bgr) || color_bgr.empty()) {
-        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                             "No RGB frame received from %s", video_device_.c_str());
+      SteadyClock::time_point color_received_at;
+      double skew_ms = 0.0;
+      if (!takeNearestColorFrame(depth_received_at, color_bgr,
+                                 color_received_at, skew_ms)) {
         continue;
       }
-      const auto color_received_at = SteadyClock::now();
-      const auto skew = std::chrono::duration<double, std::milli>(
-          color_received_at - depth_received_at).count();
-      if (skew > sync_tolerance_ms_) {
+      if (std::abs(skew_ms) > sync_tolerance_ms_) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "Dropping RGB/depth pair with %.1f ms receive-time skew (limit %.1f ms)",
-                             skew, sync_tolerance_ms_);
+                             std::abs(skew_ms), sync_tolerance_ms_);
         continue;
       }
 
@@ -725,6 +797,10 @@ class AstraCameraNode final : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr depth_info_pub_;
   std::atomic<bool> running_{false};
   std::thread capture_thread_;
+  std::thread color_capture_thread_;
+  std::mutex color_frames_mutex_;
+  std::condition_variable color_frames_cv_;
+  std::deque<ColorSample> color_frames_;
 };
 
 int main(int argc, char** argv) {

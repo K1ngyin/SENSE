@@ -73,6 +73,7 @@ def generate_launch_description():
             "camera_roll": camera_roll,
             "camera_pitch": camera_pitch,
             "camera_yaw": camera_yaw,
+            "use_rviz": "false",
         },
     )
     camera_driver = _include(
