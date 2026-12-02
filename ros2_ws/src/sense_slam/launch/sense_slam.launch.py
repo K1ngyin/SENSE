@@ -78,7 +78,11 @@ def generate_launch_description():
     camera_driver = _include(
         "astra_camera_driver",
         "astra_camera.launch.py",
-        {"params_file": camera_params, "use_rviz": "false"},
+        {
+            "params_file": camera_params,
+            "use_rviz": "false",
+            "publish_robot_description": "false",
+        },
     )
     chassis_driver = _include(
         "chassis_driver",
@@ -109,6 +113,7 @@ def generate_launch_description():
                 "subscribe_depth": True,
                 "subscribe_rgbd": False,
                 "approx_sync": True,
+                "approx_sync_max_interval": 0.02,
                 "sync_queue_size": 30,
                 "qos": 2,
                 "qos_camera_info": 2,
@@ -141,6 +146,7 @@ def generate_launch_description():
                 "subscribe_rgbd": False,
                 "subscribe_odom": True,
                 "approx_sync": True,
+                "approx_sync_max_interval": 0.02,
                 "sync_queue_size": 30,
                 "qos": 2,
                 "qos_camera_info": 2,
@@ -155,7 +161,7 @@ def generate_launch_description():
                 "Mem/InitWMWithAllNodes": ParameterValue(
                     "true", value_type=str
                 ),
-                "Grid/FromDepth": "true",
+                "Grid/Sensor": "true",
                 "Grid/3D": "false",
                 "Grid/CellSize": "0.05",
                 "Grid/RangeMax": "4.0",
@@ -175,10 +181,10 @@ def generate_launch_description():
             SetEnvironmentVariable("ROS_LOG_DIR", str(logs_dir)),
             DeclareLaunchArgument(
                 "port",
-                default_value=(
-                    "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00"
+                default_value="auto",
+                description=(
+                    "Chassis serial port; auto selects a unique serial device"
                 ),
-                description="Serial device connected to the STM32 chassis",
             ),
             DeclareLaunchArgument(
                 "camera_params_file",

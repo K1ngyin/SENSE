@@ -32,8 +32,14 @@ def generate_launch_description():
                 default_value="true",
                 description="Start RViz2 with the robot model and live RGB/depth images.",
             ),
+            DeclareLaunchArgument(
+                "publish_robot_description",
+                default_value="true",
+                description="Start robot_state_publisher with the camera driver.",
+            ),
             GroupAction(
                 scoped=True,
+                condition=IfCondition(LaunchConfiguration("publish_robot_description")),
                 actions=[
                     IncludeLaunchDescription(
                         PythonLaunchDescriptionSource(robot_description_launch),

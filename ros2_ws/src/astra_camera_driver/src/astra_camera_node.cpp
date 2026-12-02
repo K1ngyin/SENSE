@@ -8,6 +8,7 @@
 #endif
 #include <fcntl.h>
 #include <linux/videodev2.h>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/opencv.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -60,7 +62,7 @@ class AstraCameraNode final : public rclcpp::Node {
     }
     request_registration_ = declare_parameter<bool>("depth_to_color", true);
     depth_mirror_ = declare_parameter<bool>("depth_mirror", false);
-    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 80.0);
+    sync_tolerance_ms_ = declare_parameter<double>("sync_tolerance_ms", 40.0);
     color_frame_id_ = declare_parameter<std::string>(
         "color_frame_id", "camera_color_optical_frame");
     depth_frame_id_ = declare_parameter<std::string>(
@@ -318,10 +320,11 @@ class AstraCameraNode final : public rclcpp::Node {
       registration_active_ = registration_status == openni::STATUS_OK &&
           device_.getImageRegistrationMode() == openni::IMAGE_REGISTRATION_DEPTH_TO_COLOR;
     }
-    if (request_registration_ && !registration_active_) {
-      RCLCPP_WARN(get_logger(), "Depth-to-color registration is unsupported; publishing native depth coordinates");
-    } else if (registration_active_) {
+    if (registration_active_) {
       RCLCPP_INFO(get_logger(), "Depth-to-color registration enabled");
+    } else if (!request_registration_) {
+      RCLCPP_WARN(get_logger(),
+                  "Depth-to-color registration disabled; publishing native depth coordinates");
     }
 
     if (depth_stream_.create(device_, openni::SENSOR_DEPTH) != openni::STATUS_OK) {
@@ -336,6 +339,129 @@ class AstraCameraNode final : public rclcpp::Node {
       throw std::runtime_error(std::string("Could not start OpenNI depth stream: ") +
                                openni::OpenNI::getExtendedError());
     }
+    if (request_registration_ && !registration_active_) {
+      const auto mode = depth_stream_.getVideoMode();
+      prepareSoftwareRegistration(mode.getResolutionX(), mode.getResolutionY());
+      software_registration_active_ = true;
+      RCLCPP_INFO(get_logger(),
+                  "OpenNI hardware registration unavailable; software depth-to-color registration enabled");
+    }
+  }
+
+  void prepareSoftwareRegistration(int depth_width, int depth_height) {
+    if (color_camera_matrix_.size() != 9 ||
+        depth_camera_matrix_.size() != 9 ||
+        depth_to_color_rotation_.size() != 9 ||
+        depth_to_color_translation_sdk_units_.size() != 3) {
+      throw std::runtime_error(
+          "Software depth registration requires color/depth intrinsics and depth-to-color extrinsics");
+    }
+    if (depth_width != width_ || depth_height != height_) {
+      throw std::runtime_error(
+          "Software depth registration requires RGB and depth calibration resolution to match; "
+          "received depth " + std::to_string(depth_width) + "x" +
+          std::to_string(depth_height) + " but configured RGB " +
+          std::to_string(width_) + "x" + std::to_string(height_));
+    }
+
+    cv::Mat depth_matrix(3, 3, CV_64F);
+    cv::Mat color_matrix(3, 3, CV_64F);
+    std::copy(depth_camera_matrix_.begin(), depth_camera_matrix_.end(),
+              depth_matrix.ptr<double>());
+    std::copy(color_camera_matrix_.begin(), color_camera_matrix_.end(),
+              color_matrix.ptr<double>());
+    cv::Mat depth_distortion(1, static_cast<int>(depth_distortion_coefficients_.size()),
+                             CV_64F);
+    std::copy(depth_distortion_coefficients_.begin(),
+              depth_distortion_coefficients_.end(), depth_distortion.ptr<double>());
+
+    depth_to_color_rotation_matrix_ = cv::Matx33d(
+        depth_to_color_rotation_[0], depth_to_color_rotation_[1],
+        depth_to_color_rotation_[2], depth_to_color_rotation_[3],
+        depth_to_color_rotation_[4], depth_to_color_rotation_[5],
+        depth_to_color_rotation_[6], depth_to_color_rotation_[7],
+        depth_to_color_rotation_[8]);
+    depth_to_color_translation_m_ = cv::Vec3d(
+        depth_to_color_translation_sdk_units_[0] * 0.001,
+        depth_to_color_translation_sdk_units_[1] * 0.001,
+        depth_to_color_translation_sdk_units_[2] * 0.001);
+    color_fx_ = color_matrix.at<double>(0, 0);
+    color_fy_ = color_matrix.at<double>(1, 1);
+    color_cx_ = color_matrix.at<double>(0, 2);
+    color_cy_ = color_matrix.at<double>(1, 2);
+    if (color_fx_ <= 0.0 || color_fy_ <= 0.0) {
+      throw std::runtime_error("Color camera focal lengths must be positive for depth registration");
+    }
+    color_distortion_ = color_distortion_coefficients_;
+
+    std::vector<cv::Point2f> depth_pixels;
+    depth_pixels.reserve(static_cast<std::size_t>(depth_width) * depth_height);
+    for (int y = 0; y < depth_height; ++y) {
+      for (int x = 0; x < depth_width; ++x) {
+        depth_pixels.emplace_back(static_cast<float>(x), static_cast<float>(y));
+      }
+    }
+    cv::undistortPoints(depth_pixels, depth_rays_, depth_matrix,
+                        depth_distortion);
+  }
+
+  cv::Mat registerDepthToColor(const cv::Mat& depth_mm,
+                               int color_width, int color_height) const {
+    cv::Mat registered = cv::Mat::zeros(color_height, color_width, CV_16UC1);
+    const double k1 = color_distortion_.size() > 0 ? color_distortion_[0] : 0.0;
+    const double k2 = color_distortion_.size() > 1 ? color_distortion_[1] : 0.0;
+    const double p1 = color_distortion_.size() > 2 ? color_distortion_[2] : 0.0;
+    const double p2 = color_distortion_.size() > 3 ? color_distortion_[3] : 0.0;
+    const double k3 = color_distortion_.size() > 4 ? color_distortion_[4] : 0.0;
+    std::size_t ray_index = 0;
+
+    for (int y = 0; y < depth_mm.rows; ++y) {
+      const auto* source = depth_mm.ptr<std::uint16_t>(y);
+      for (int x = 0; x < depth_mm.cols; ++x, ++ray_index) {
+        const std::uint16_t depth_value = source[x];
+        if (depth_value == 0) {
+          continue;
+        }
+
+        const double depth_z = static_cast<double>(depth_value) * 0.001;
+        const auto& ray = depth_rays_[ray_index];
+        const cv::Vec3d point_depth(ray.x * depth_z, ray.y * depth_z, depth_z);
+        const cv::Vec3d point_color =
+            depth_to_color_rotation_matrix_ * point_depth +
+            depth_to_color_translation_m_;
+        if (point_color[2] <= 0.0) {
+          continue;
+        }
+
+        const double x_normalized = point_color[0] / point_color[2];
+        const double y_normalized = point_color[1] / point_color[2];
+        const double radius2 = x_normalized * x_normalized +
+            y_normalized * y_normalized;
+        const double radius4 = radius2 * radius2;
+        const double radial = 1.0 + k1 * radius2 + k2 * radius4 +
+            k3 * radius4 * radius2;
+        const double x_distorted = x_normalized * radial +
+            2.0 * p1 * x_normalized * y_normalized +
+            p2 * (radius2 + 2.0 * x_normalized * x_normalized);
+        const double y_distorted = y_normalized * radial +
+            p1 * (radius2 + 2.0 * y_normalized * y_normalized) +
+            2.0 * p2 * x_normalized * y_normalized;
+        const int u = cvRound(color_fx_ * x_distorted + color_cx_);
+        const int v = cvRound(color_fy_ * y_distorted + color_cy_);
+        if (u < 0 || u >= color_width || v < 0 || v >= color_height) {
+          continue;
+        }
+
+        const auto color_depth_mm = static_cast<std::uint16_t>(std::clamp(
+            std::lround(point_color[2] * 1000.0), 1L,
+            static_cast<long>(std::numeric_limits<std::uint16_t>::max())));
+        auto& destination = registered.ptr<std::uint16_t>(v)[u];
+        if (destination == 0 || color_depth_mm < destination) {
+          destination = color_depth_mm;
+        }
+      }
+    }
+    return registered;
   }
 
   void openColorCamera() {
@@ -501,13 +627,35 @@ class AstraCameraNode final : public rclcpp::Node {
         continue;
       }
 
+      if (color_bgr.cols != width_ || color_bgr.rows != height_) {
+        RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                              "RGB frame resolution %dx%d differs from calibrated resolution %dx%d; dropping pair",
+                              color_bgr.cols, color_bgr.rows, width_, height_);
+        continue;
+      }
+      if (software_registration_active_ &&
+          (depth_mm.cols != width_ || depth_mm.rows != height_)) {
+        RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                              "Depth frame resolution %dx%d differs from calibrated resolution %dx%d; dropping pair",
+                              depth_mm.cols, depth_mm.rows, width_, height_);
+        continue;
+      }
+
       if (registration_active_ && depth_mm.cols != color_bgr.cols) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "Depth-to-color mode is active but RGB/depth widths differ (%d vs %d)",
                              color_bgr.cols, depth_mm.cols);
       }
-      const bool aligned = registration_active_ &&
-          depth_mm.cols == color_bgr.cols && depth_mm.rows == color_bgr.rows;
+      if (registration_active_ &&
+          (depth_mm.cols != color_bgr.cols || depth_mm.rows != color_bgr.rows)) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                             "Registered depth dimensions differ from RGB; dropping pair");
+        continue;
+      }
+      const bool aligned = registration_active_ || software_registration_active_;
+      const cv::Mat depth_for_publish = software_registration_active_
+          ? registerDepthToColor(depth_mm, color_bgr.cols, color_bgr.rows)
+          : depth_mm;
       const auto stamp = now();
       std_msgs::msg::Header color_header;
       color_header.stamp = stamp;
@@ -519,14 +667,15 @@ class AstraCameraNode final : public rclcpp::Node {
       const auto color_message = cv_bridge::CvImage(
           color_header, sensor_msgs::image_encodings::BGR8, color_bgr).toImageMsg();
       const auto depth_message = cv_bridge::CvImage(
-          depth_header, sensor_msgs::image_encodings::TYPE_16UC1, depth_mm).toImageMsg();
+          depth_header, sensor_msgs::image_encodings::TYPE_16UC1,
+          depth_for_publish).toImageMsg();
       auto color_info = cameraInfo(*color_info_manager_, color_header,
                                    color_bgr.cols, color_bgr.rows, true);
       auto depth_info = aligned
-          ? cameraInfo(*color_info_manager_, depth_header, depth_mm.cols,
-                       depth_mm.rows, true)
-          : cameraInfo(*depth_info_manager_, depth_header, depth_mm.cols,
-                       depth_mm.rows, false);
+          ? cameraInfo(*color_info_manager_, depth_header, depth_for_publish.cols,
+                       depth_for_publish.rows, true)
+          : cameraInfo(*depth_info_manager_, depth_header, depth_for_publish.cols,
+                       depth_for_publish.rows, false);
 
       color_pub_->publish(*color_message);
       color_info_pub_->publish(color_info);
@@ -549,11 +698,20 @@ class AstraCameraNode final : public rclcpp::Node {
   int width_{640};
   int height_{480};
   double fps_{30.0};
-  double sync_tolerance_ms_{80.0};
+  double sync_tolerance_ms_{40.0};
   bool request_registration_{true};
   bool registration_active_{false};
+  bool software_registration_active_{false};
   bool depth_mirror_{false};
   bool openni_initialized_{false};
+  cv::Matx33d depth_to_color_rotation_matrix_{cv::Matx33d::eye()};
+  cv::Vec3d depth_to_color_translation_m_{0.0, 0.0, 0.0};
+  std::vector<cv::Point2f> depth_rays_;
+  std::vector<double> color_distortion_;
+  double color_fx_{0.0};
+  double color_fy_{0.0};
+  double color_cx_{0.0};
+  double color_cy_{0.0};
 
   openni::Device device_;
   openni::VideoStream depth_stream_;

@@ -1,6 +1,8 @@
 """ROS 2 node bridging STM32 chassis feedback and cmd_vel control."""
 
+import glob
 import math
+import os
 import queue
 import threading
 import time
@@ -111,7 +113,7 @@ class ChassisDriverNode(Node):
 
     def _declare_parameters(self) -> None:
         defaults = {
-            "port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00",
+            "port": "auto",
             "baudrate": 115200,
             "serial_timeout_sec": 0.01,
             "serial_write_timeout_sec": 0.1,
@@ -284,8 +286,9 @@ class ChassisDriverNode(Node):
             port = None
             parser = FrameParser()
             try:
+                port_path = self._resolve_serial_port(self._port)
                 port = serial.Serial(
-                    port=self._port,
+                    port=port_path,
                     baudrate=self._baudrate,
                     timeout=self._serial_timeout_sec,
                     write_timeout=self._serial_write_timeout_sec,
@@ -294,7 +297,7 @@ class ChassisDriverNode(Node):
                     self._connected = True
                     self._last_error = ""
                 last_reported_error = None
-                self.get_logger().info(f"Opened chassis serial port {self._port}")
+                self.get_logger().info(f"Opened chassis serial port {port_path}")
                 next_command_time = time.monotonic()
 
                 while not self._stop_event.is_set():
@@ -367,6 +370,39 @@ class ChassisDriverNode(Node):
                     self._connected = False
 
             self._stop_event.wait(self._reconnect_interval_sec)
+
+    @staticmethod
+    def _resolve_serial_port(configured_port: str) -> str:
+        if configured_port.strip().lower() != "auto":
+            return configured_port
+
+        stable_candidates = sorted(
+            path for path in glob.glob("/dev/serial/by-id/*") if os.path.exists(path)
+        )
+        fallback_candidates = sorted(
+            set(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        )
+        all_candidates = stable_candidates + fallback_candidates
+        resolved_candidates = {}
+        for path in all_candidates:
+            resolved_candidates.setdefault(os.path.realpath(path), path)
+        if len(resolved_candidates) == 1:
+            resolved_path = next(iter(resolved_candidates))
+            stable_path = next(
+                (path for path in stable_candidates
+                 if os.path.realpath(path) == resolved_path),
+                None,
+            )
+            return stable_path or next(iter(resolved_candidates.values()))
+        if len(resolved_candidates) > 1:
+            raise serial.SerialException(
+                "Multiple serial devices found for port='auto': " +
+                ", ".join(all_candidates) +
+                "; set the chassis port explicitly"
+            )
+        raise serial.SerialException(
+            "No chassis serial device found; connect the chassis or set port:=/dev/ttyUSB0"
+        )
 
     def _command_for_transmit(self, now: float):
         with self._state_lock:

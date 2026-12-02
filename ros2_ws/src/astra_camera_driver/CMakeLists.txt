@@ -13,7 +13,7 @@ find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(camera_info_manager REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core videoio)
+find_package(OpenCV REQUIRED COMPONENTS core videoio calib3d)
 find_package(Threads REQUIRED)
 
 # The installer normally places OpenNI2 in the system paths. Also search the

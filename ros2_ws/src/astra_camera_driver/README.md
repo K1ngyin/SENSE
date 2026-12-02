@@ -1,6 +1,6 @@
 # astra_camera_driver
 
-Orbbec Astra Pro Plus 的 ROS 2 C++ 相机驱动。节点通过 V4L2 读取 RGB 图像，通过 OpenNI2 读取深度图，并发布 `sensor_msgs/msg/Image` 和 `sensor_msgs/msg/CameraInfo`。设备支持时会启用 OpenNI 深度到彩色图配准。
+Orbbec Astra Pro Plus 的 ROS 2 C++ 相机驱动。节点通过 V4L2 读取 RGB 图像，通过 OpenNI2 读取深度图，并发布 `sensor_msgs/msg/Image` 和 `sensor_msgs/msg/CameraInfo`。设备支持时启用 OpenNI 深度到彩色图配准；设备不支持时，驱动使用相机内参和 Depth→RGB 外参在软件中将深度图投影到 RGB 坐标系。标定数据缺失或分辨率不匹配时，驱动会报错退出，避免将未配准深度输入 RGB-D 里程计。
 
 ## 环境要求
 
@@ -146,4 +146,4 @@ depth_camera_info_url: "file:///home/ucas/camera_calibration/depth.yaml"
 
 `config/astra_camera.yaml` 可配置视频设备、图像宽高、帧率、RGB 像素格式、深度配准开关、深度镜像开关、同步时间差上限、坐标系名称、话题名称、内联标定矩阵/畸变系数和相机标定文件 URL。
 
-节点依据计算板接收帧的时间配对深度帧和 RGB 帧。默认 `sync_tolerance_ms=80`，如果两帧接收时间差超过该值，该帧对会被丢弃。这是近似同步，不是相机硬件触发同步；快速运动场景可按需求减小容差。
+节点依据计算板接收帧的时间配对深度帧和 RGB 帧。默认 `sync_tolerance_ms=40`，如果两帧接收时间差超过该值，该帧对会被丢弃。输出的成对图像使用相同 ROS 时间戳。该驱动提供近似同步，不是相机硬件触发同步；快速运动或时间戳异常时应检查丢帧诊断。

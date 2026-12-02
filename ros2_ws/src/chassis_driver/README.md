@@ -14,7 +14,7 @@ source install/setup.bash
 ros2 launch chassis_driver chassis_driver.launch.py
 ```
 
-如果设备路径与配置不同，可通过 ROS 参数覆盖：
+默认 `port:=auto` 会优先查找 `/dev/serial/by-id/` 下的稳定设备名，并在目标唯一时选用；找不到稳定设备名时，会尝试唯一的 `/dev/ttyUSB*` 或 `/dev/ttyACM*`。检测到多个候选设备时节点会报告候选路径并继续重试，不会任意选择。设备不止一个时可显式指定：
 
 ```bash
 ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0

@@ -14,10 +14,11 @@ def generate_launch_description():
         [
             DeclareLaunchArgument(
                 "port",
-                default_value=(
-                    "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00"
+                default_value="auto",
+                description=(
+                    "Serial device connected to the STM32 chassis; auto selects "
+                    "a unique /dev/serial/by-id, /dev/ttyUSB*, or /dev/ttyACM* device"
                 ),
-                description="Serial device connected to the STM32 chassis",
             ),
             DeclareLaunchArgument(
                 "odom_topic",

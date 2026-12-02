@@ -55,7 +55,7 @@ source install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py
 ```
 
-默认底盘串口为 `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00`。设备路径不同时，例如 `/dev/ttyUSB0`，使用：
+底盘串口默认自动选择唯一的 `/dev/serial/by-id/*`、`/dev/ttyUSB*` 或 `/dev/ttyACM*` 设备。若检测到多个串口，启动日志会列出候选项并要求显式指定；例如：
 
 ```bash
 cd ~/project/SENSE/ros2_ws
@@ -68,7 +68,7 @@ ros2 launch sense_slam sense_slam.launch.py port:=/dev/ttyUSB0
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `port` | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00` | STM32 底盘串口设备 |
+| `port` | `auto` | 自动选择唯一的底盘串口设备；多设备时请传入实际路径 |
 | `camera_params_file` | `astra_camera_driver/config/astra_camera.yaml` | Astra 相机参数文件 |
 | `database_path` | `maps/<启动时间戳>/sense_slam_<启动时间戳>.db` | RTAB-Map 数据库；指定已有数据库可继续在该地图上建图 |
 | `localization` | `false` | `true` 时在已有地图上纯定位，不添加地图节点 |
