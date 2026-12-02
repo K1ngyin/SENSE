@@ -159,35 +159,74 @@ DEPTH_PACKET = struct.Struct("<8sQQIIIBB")
 DEPTH_MAGIC = b"ASDEP001"
 
 
-def read_exact(stream, size, deadline):
-    chunks = bytearray()
-    while len(chunks) < size:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Timed out waiting for an RGB-depth pair")
-        readable, _, _ = select.select([stream], [], [], remaining)
-        if not readable:
-            raise TimeoutError("Timed out waiting for an RGB-depth pair")
-        chunk = stream.read(size - len(chunks))
-        if not chunk:
-            raise RuntimeError(
-                "OpenNI depth stream ended unexpectedly; check the helper's "
-                "stderr and rebuild it from camera/openni_depth_capture.cpp."
-            )
-        chunks.extend(chunk)
-    return bytes(chunks)
+class DepthPacketReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.buffer = bytearray()
+        self.noise_bytes = 0
+        self.prefix = bytearray()
+
+    def _fill(self, size, deadline):
+        descriptor = self.stream.fileno()
+        while len(self.buffer) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for an RGB-depth pair")
+            readable, _, _ = select.select([descriptor], [], [], remaining)
+            if not readable:
+                raise TimeoutError("Timed out waiting for an RGB-depth pair")
+            chunk = os.read(descriptor, max(4096, size - len(self.buffer)))
+            if not chunk:
+                detail = bytes(self.prefix).hex(" ")
+                raise RuntimeError(
+                    "OpenNI depth stream ended before a complete frame header; "
+                    "stdout prefix (hex): {}. Rebuild the helper from "
+                    "camera/openni_depth_capture.cpp."
+                    .format(detail or "(empty)")
+                )
+            if len(self.prefix) < 64:
+                self.prefix.extend(chunk[:64 - len(self.prefix)])
+            self.buffer.extend(chunk)
+
+    def read_exact(self, size, deadline):
+        self._fill(size, deadline)
+        result = bytes(self.buffer[:size])
+        del self.buffer[:size]
+        return result
+
+    def read_header(self, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            self._fill(len(DEPTH_MAGIC), deadline)
+            marker_index = self.buffer.find(DEPTH_MAGIC)
+            if marker_index >= 0:
+                self.noise_bytes += marker_index
+                del self.buffer[:marker_index]
+                return self.read_exact(DEPTH_PACKET.size, deadline)
+            # Retain a possible partial magic marker spanning the next read.
+            discard = max(0, len(self.buffer) - len(DEPTH_MAGIC) + 1)
+            self.noise_bytes += discard
+            del self.buffer[:discard]
+            self._fill(len(self.buffer) + 1, deadline)
 
 
-def read_depth_packet(stream, timeout):
-    deadline = time.monotonic() + timeout
-    header = read_exact(stream, DEPTH_PACKET.size, deadline)
+def read_depth_packet(reader, timeout):
+    try:
+        header = reader.read_header(timeout)
+    except TimeoutError as exc:
+        detail = bytes(reader.prefix).hex(" ")
+        raise RuntimeError(
+            "No ASDEP001 binary frame header arrived; stdout prefix (hex): "
+            "{}. Rebuild the helper from camera/openni_depth_capture.cpp."
+            .format(detail or "(empty)")
+        ) from exc
     magic, host_ns, device_us, width, height, byte_count, units_code, aligned = \
         DEPTH_PACKET.unpack(header)
     if magic != DEPTH_MAGIC:
         raise RuntimeError("Invalid OpenNI stream packet marker")
     if width <= 0 or height <= 0 or byte_count != width * height * 2:
         raise RuntimeError("Invalid dimensions in OpenNI stream packet")
-    raw = read_exact(stream, byte_count, deadline)
+    raw = reader.read_exact(byte_count, time.monotonic() + timeout)
     return {
         "host_ns": host_ns,
         "device_us": device_us,
@@ -291,6 +330,7 @@ def capture_matched_pairs(cv2, helper, device_index, args, output_dir):
         name="rgb-capture",
     )
     process = None
+    reader = None
     buffered_rgb = deque()
     skew_values = []
     depth_unmatched = 0
@@ -303,6 +343,7 @@ def capture_matched_pairs(cv2, helper, device_index, args, output_dir):
             [str(helper), "--stream"], stdout=subprocess.PIPE, stderr=None,
             bufsize=0,
         )
+        reader = DepthPacketReader(process.stdout)
         fieldnames = [
             "index", "rgb_file", "depth_file", "rgb_host_monotonic_ns",
             "depth_host_monotonic_ns", "depth_device_timestamp_us",
@@ -321,7 +362,7 @@ def capture_matched_pairs(cv2, helper, device_index, args, output_dir):
                         "{:.1f} seconds"
                         .format(args.max_skew_ms, args.timeout)
                     )
-                packet = read_depth_packet(process.stdout, remaining)
+                packet = read_depth_packet(reader, remaining)
                 wait_for_rgb_window(
                     frames, buffered_rgb, packet["host_ns"],
                     int(args.max_skew_ms * 1_000_000), remaining, errors,
@@ -371,6 +412,9 @@ def capture_matched_pairs(cv2, helper, device_index, args, output_dir):
             state["read_errors"] = counters[1]
             state["queue_drops"] = counters[2]
         state["unaligned_pairs"] = unaligned_pairs
+        state["helper_stdout_noise_bytes"] = (
+            reader.noise_bytes if reader is not None else 0
+        )
         check_rgb_error(errors, state)
 
     if state["error"]:
@@ -454,6 +498,11 @@ def main():
 
         print("Saved {} matched pair(s) in {}".format(len(skews), output_dir))
         print("Pair manifest: {}".format(output_dir / "pairs.csv"))
+        if state["helper_stdout_noise_bytes"]:
+            print(
+                "Warning: skipped {} non-frame byte(s) before OpenNI packets."
+                .format(state["helper_stdout_noise_bytes"])
+            )
         abs_skews = [abs(skew) for skew in skews]
         print("Absolute receive-time skew (ms): min={:.3f}, max={:.3f}, mean={:.3f}".format(
             min(abs_skews), max(abs_skews),
