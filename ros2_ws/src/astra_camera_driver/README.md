@@ -27,6 +27,8 @@ bash camera/install_astra_openni.sh
 
 在项目根目录构建并启动 ROS 2 节点：
 
+首次使用 rosdep 时，先运行 `sudo rosdep init`，再以普通用户运行 `rosdep update`；若已初始化，只需运行 `rosdep update`。
+
 ```bash
 cd /home/ucas/project/SENSE
 source /opt/ros/humble/setup.bash

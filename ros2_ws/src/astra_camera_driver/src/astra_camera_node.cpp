@@ -579,7 +579,7 @@ class AstraCameraNode final : public rclcpp::Node {
       return false;
     }
     received_at = SteadyClock::now();
-    stamp = now().to_msg();
+    stamp = now();
     const int width = frame.getWidth();
     const int height = frame.getHeight();
     const int stride = frame.getStrideInBytes();
@@ -635,7 +635,7 @@ class AstraCameraNode final : public rclcpp::Node {
       ColorSample sample;
       sample.image = std::move(color_bgr);
       sample.received_at = SteadyClock::now();
-      sample.stamp = now().to_msg();
+      sample.stamp = now();
       bool dropped_oldest = false;
       std::uint64_t queue_drops = 0;
       {

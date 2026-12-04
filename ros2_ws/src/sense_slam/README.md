@@ -36,6 +36,8 @@ map -> odom -> base_link
 
 从 SENSE 项目根目录执行以下命令安装依赖并构建 `sense_slam` 及其工作区依赖：
 
+首次使用 rosdep 时，先运行 `sudo rosdep init`，再以普通用户运行 `rosdep update`；若已初始化，只需运行 `rosdep update`。
+
 ```bash
 cd ~/project/SENSE/ros2_ws
 source /opt/ros/humble/setup.bash
