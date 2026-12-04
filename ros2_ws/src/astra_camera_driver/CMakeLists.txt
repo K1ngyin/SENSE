@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ament_cmake REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -123,6 +124,7 @@ target_link_libraries(astra_camera_node
   Threads::Threads
 )
 ament_target_dependencies(astra_camera_node
+  builtin_interfaces
   rclcpp
   std_msgs
   sensor_msgs

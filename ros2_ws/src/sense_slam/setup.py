@@ -19,6 +19,11 @@ setup(
         (os.path.join("share", package_name, "rviz"), glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
+    entry_points={
+        "console_scripts": [
+            "visual_odom_gate = sense_slam.visual_odom_gate:main",
+        ],
+    },
     zip_safe=True,
     maintainer="SENSE project",
     maintainer_email="robot@example.com",

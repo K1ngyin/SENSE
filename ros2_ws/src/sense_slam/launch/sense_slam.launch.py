@@ -119,6 +119,7 @@ def generate_launch_description():
                 "qos": 2,
                 "qos_camera_info": 2,
                 "wait_for_transform": 0.2,
+                "publish_null_when_lost": False,
                 "Odom/Strategy": "0",
                 "Odom/GuessMotion": "true",
             }
@@ -128,6 +129,21 @@ def generate_launch_description():
             ("depth/image", "/camera/depth/image_raw"),
             ("rgb/camera_info", "/camera/color/camera_info"),
             ("odom", "/visual/odom"),
+        ],
+    )
+
+    visual_odom_gate = Node(
+        package="sense_slam",
+        executable="visual_odom_gate",
+        name="visual_odom_gate",
+        output="screen",
+        parameters=[
+            {
+                "odom_topic": "/visual/odom",
+                "odom_info_topic": "/rgbd_odometry/odom_info",
+                "output_topic": "/visual/odom_valid",
+                "min_inliers": 20,
+            }
         ],
     )
 
@@ -222,6 +238,7 @@ def generate_launch_description():
             chassis_driver,
             ekf,
             visual_odometry,
+            visual_odom_gate,
             rtabmap,
         ]
     )

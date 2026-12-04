@@ -1,6 +1,7 @@
 #include <OpenNI.h>
 
 #include <camera_info_manager/camera_info_manager.hpp>
+#include <builtin_interfaces/msg/time.hpp>
 #if __has_include(<cv_bridge/cv_bridge.hpp>)
 #include <cv_bridge/cv_bridge.hpp>
 #else
@@ -170,6 +171,7 @@ class AstraCameraNode final : public rclcpp::Node {
   struct ColorSample {
     cv::Mat image;
     SteadyClock::time_point received_at;
+    builtin_interfaces::msg::Time stamp;
   };
 
   static constexpr std::size_t kColorQueueLimit = 12;
@@ -556,7 +558,8 @@ class AstraCameraNode final : public rclcpp::Node {
     return info;
   }
 
-  bool readDepth(cv::Mat& depth_mm, SteadyClock::time_point& received_at) {
+  bool readDepth(cv::Mat& depth_mm, SteadyClock::time_point& received_at,
+                 builtin_interfaces::msg::Time& stamp) {
     openni::VideoStream* streams[] = {&depth_stream_};
     int ready_index = -1;
     const auto status = openni::OpenNI::waitForAnyStream(
@@ -576,6 +579,7 @@ class AstraCameraNode final : public rclcpp::Node {
       return false;
     }
     received_at = SteadyClock::now();
+    stamp = now().to_msg();
     const int width = frame.getWidth();
     const int height = frame.getHeight();
     const int stride = frame.getStrideInBytes();
@@ -628,7 +632,10 @@ class AstraCameraNode final : public rclcpp::Node {
         continue;
       }
 
-      ColorSample sample{std::move(color_bgr), SteadyClock::now()};
+      ColorSample sample;
+      sample.image = std::move(color_bgr);
+      sample.received_at = SteadyClock::now();
+      sample.stamp = now().to_msg();
       bool dropped_oldest = false;
       std::uint64_t queue_drops = 0;
       {
@@ -655,6 +662,7 @@ class AstraCameraNode final : public rclcpp::Node {
   bool takeNearestColorFrame(SteadyClock::time_point target,
                              cv::Mat& color_bgr,
                              SteadyClock::time_point& color_received_at,
+                             builtin_interfaces::msg::Time& color_stamp,
                              double& skew_ms) {
     std::unique_lock<std::mutex> lock(color_frames_mutex_);
     const auto tolerance = std::chrono::duration_cast<SteadyClock::duration>(
@@ -705,6 +713,7 @@ class AstraCameraNode final : public rclcpp::Node {
     }
 
     color_received_at = color_frames_[best_index].received_at;
+    color_stamp = color_frames_[best_index].stamp;
     color_bgr = std::move(color_frames_[best_index].image);
     skew_ms = std::chrono::duration<double, std::milli>(best_delta).count();
     for (std::size_t index = 0; index <= best_index; ++index) {
@@ -714,30 +723,64 @@ class AstraCameraNode final : public rclcpp::Node {
   }
 
   void captureLoop() {
+    auto stats_window_start = SteadyClock::now();
+    std::uint64_t matched_pairs = 0;
+    std::uint64_t unmatched_depth_frames = 0;
+    double absolute_skew_sum_ms = 0.0;
+    double maximum_absolute_skew_ms = 0.0;
+    const auto logSyncStats = [&]() {
+      const auto elapsed = std::chrono::duration<double>(
+          SteadyClock::now() - stats_window_start).count();
+      if (elapsed < 5.0) {
+        return;
+      }
+      if (matched_pairs == 0) {
+        RCLCPP_WARN(get_logger(),
+                    "RGB/depth sync over %.1f s: no matched pairs, "
+                    "unmatched depth frames=%lu (limit=%.1f ms)",
+                    elapsed, static_cast<unsigned long>(unmatched_depth_frames),
+                    sync_tolerance_ms_);
+      } else {
+        RCLCPP_INFO(get_logger(),
+                    "RGB/depth sync over %.1f s: matched=%lu, "
+                    "unmatched depth frames=%lu, avg receive-time skew=%.2f ms, "
+                    "max=%.2f ms (limit=%.1f ms)",
+                    elapsed, static_cast<unsigned long>(matched_pairs),
+                    static_cast<unsigned long>(unmatched_depth_frames),
+                    absolute_skew_sum_ms / static_cast<double>(matched_pairs),
+                    maximum_absolute_skew_ms, sync_tolerance_ms_);
+      }
+      stats_window_start = SteadyClock::now();
+      matched_pairs = 0;
+      unmatched_depth_frames = 0;
+      absolute_skew_sum_ms = 0.0;
+      maximum_absolute_skew_ms = 0.0;
+    };
+
     while (running_.load() && rclcpp::ok()) {
       cv::Mat depth_mm;
       SteadyClock::time_point depth_received_at;
-      if (!readDepth(depth_mm, depth_received_at)) {
+      builtin_interfaces::msg::Time depth_stamp;
+      if (!readDepth(depth_mm, depth_received_at, depth_stamp)) {
         continue;
       }
 
       cv::Mat color_bgr;
       SteadyClock::time_point color_received_at;
+      builtin_interfaces::msg::Time color_stamp;
       double skew_ms = 0.0;
       if (!takeNearestColorFrame(depth_received_at, color_bgr,
-                                 color_received_at, skew_ms)) {
-        RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 5000,
-            "No RGB frame was available within the %.1f ms receive-time "
-            "matching window; dropping depth frame",
-            sync_tolerance_ms_);
+                                 color_received_at, color_stamp, skew_ms)) {
+        ++unmatched_depth_frames;
+        logSyncStats();
         continue;
       }
-      RCLCPP_INFO_THROTTLE(
-          get_logger(), *get_clock(), 5000,
-          "Matched RGB/depth pair: receive-time skew=%.2f ms "
-          "(limit=%.1f ms)",
-          std::abs(skew_ms), sync_tolerance_ms_);
+      const double absolute_skew_ms = std::abs(skew_ms);
+      ++matched_pairs;
+      absolute_skew_sum_ms += absolute_skew_ms;
+      maximum_absolute_skew_ms =
+          std::max(maximum_absolute_skew_ms, absolute_skew_ms);
+      logSyncStats();
       if (std::abs(skew_ms) > sync_tolerance_ms_) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
                              "Dropping RGB/depth pair with %.1f ms receive-time skew (limit %.1f ms)",
@@ -774,12 +817,11 @@ class AstraCameraNode final : public rclcpp::Node {
       const cv::Mat depth_for_publish = software_registration_active_
           ? registerDepthToColor(depth_mm, color_bgr.cols, color_bgr.rows)
           : depth_mm;
-      const auto stamp = now();
       std_msgs::msg::Header color_header;
-      color_header.stamp = stamp;
+      color_header.stamp = color_stamp;
       color_header.frame_id = color_frame_id_;
       std_msgs::msg::Header depth_header;
-      depth_header.stamp = stamp;
+      depth_header.stamp = depth_stamp;
       depth_header.frame_id = aligned ? color_frame_id_ : depth_frame_id_;
 
       const auto color_message = cv_bridge::CvImage(

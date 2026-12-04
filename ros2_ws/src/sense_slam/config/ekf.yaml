@@ -28,7 +28,10 @@ ekf_filter_node:
     odom0_relative: false
 
     # RGB-D visual odometry contributes its planar pose estimate.
-    odom1: /visual/odom
+    # Only the quality-gated visual odometry is fused. The gate drops messages
+    # when RTAB-Map reports tracking loss, insufficient inliers, or invalid
+    # covariance for the configured planar pose variables.
+    odom1: /visual/odom_valid
     odom1_config: [true,  true,  false,
                    false, false, true,
                    false, false, false,

@@ -12,11 +12,15 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>message_filters</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>rclpy</exec_depend>
   <exec_depend>robot_description</exec_depend>
   <exec_depend>astra_camera_driver</exec_depend>
   <exec_depend>chassis_driver</exec_depend>
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>rtabmap_odom</exec_depend>
+  <exec_depend>rtabmap_msgs</exec_depend>
   <exec_depend>rtabmap_slam</exec_depend>
   <exec_depend>rtabmap_rviz_plugins</exec_depend>
   <exec_depend>std_srvs</exec_depend>
