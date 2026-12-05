@@ -129,6 +129,7 @@ def generate_launch_description():
             ("depth/image", "/camera/depth/image_raw"),
             ("rgb/camera_info", "/camera/color/camera_info"),
             ("odom", "/visual/odom"),
+            ("odom_info", "/rgbd_odometry/odom_info"),
         ],
     )
 

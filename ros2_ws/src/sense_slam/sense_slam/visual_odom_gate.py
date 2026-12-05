@@ -5,6 +5,7 @@ import math
 from message_filters import Subscriber, TimeSynchronizer
 from nav_msgs.msg import Odometry
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rtabmap_msgs.msg import OdomInfo
@@ -33,10 +34,10 @@ class VisualOdomGate(Node):
             Odometry, output_topic, qos_profile_sensor_data
         )
         self.odom_sub = Subscriber(
-            self, odom_topic, Odometry, qos_profile=qos_profile_sensor_data
+            self, Odometry, odom_topic, qos_profile=qos_profile_sensor_data
         )
         self.info_sub = Subscriber(
-            self, info_topic, OdomInfo, qos_profile=qos_profile_sensor_data
+            self, OdomInfo, info_topic, qos_profile=qos_profile_sensor_data
         )
         self.sync = TimeSynchronizer(
             [self.odom_sub, self.info_sub], queue_size=20
@@ -88,11 +89,11 @@ def main(args=None):
     node = VisualOdomGate()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
