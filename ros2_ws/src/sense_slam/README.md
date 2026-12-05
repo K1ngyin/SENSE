@@ -243,7 +243,7 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
 
 ### 7.3 动作顺序和 RViz2 判读
 
-收到轮速、IMU 和 EKF 的反馈，并连上底盘命令订阅后，小车静止等待 8 秒。随后执行 **前进 → 后退 → 原地左转 → 沿新方向前进 → 后退 → 原地右转**，每段动作后停 2 秒。直行段以 `0.10 m/s` 运行 3 秒，转弯段以 `0.30 rad/s` 运行约 5.24 秒。约 30 cm 和 90° 是按指令计算的目标，实际距离和转角以地面标记为准。测试只跑一轮，结束后 RViz2 保持打开。反馈中断时会停车并取消剩余动作，按 `Ctrl+C` 可退出测试。
+收到轮速、IMU 和 EKF 的反馈，并连上底盘命令订阅后，小车静止等待 8 秒。随后执行 **前进 → 后退 → 前进左转 → 沿新方向前进 → 后退 → 前进右转**，每段动作后停 2 秒。直行段以 `0.10 m/s` 运行 3 秒，转弯段同时给 `0.10 m/s` 的前进速度和 `±0.30 rad/s` 的角速度，持续约 5.24 秒。约 30 cm 的直行距离和 90° 的转角是按指令计算的目标，实际距离和转角以地面标记为准。测试只跑一轮，结束后 RViz2 保持打开。反馈中断时会停车并取消剩余动作，按 `Ctrl+C` 可退出测试。
 
 | RViz2 显示项 | 话题 | 比较内容 |
 |---|---|---|
@@ -268,3 +268,19 @@ ros2 topic echo /battery_state --field voltage --once
 需要区分电机端和串口控制端时，观察动作期间 OLED 上 `A`、`B` 电机的目标速度和实际速度。目标速度始终为零，先查控制模式和底盘是否采纳了 ROS 指令。目标速度已有变化但实际速度为零，先查电机使能、供电和接线。
 
 如果原厂 APP 能让小车运动，验证串口控制前先断开手机的蓝牙遥控，并确认计算板接在主控的 `UART3` ROS 通信口。驱动首次成功向串口写入非零速度后，会打印 `First nonzero command written` 和原始字节。预设前进速度 `0.10 m/s` 对应 `7b 00 00 00 64 00 00 00 00 1f 7d`。`/diagnostics` 中的 `nonzero_command_frame_sent_count` 和 `last_nonzero_command_frame_hex` 在停车后仍可查询。这些字段记录主机串口写入结果，STM32 是否采纳指令仍需看 OLED 的目标速度。
+
+### 7.5 直行正常，转弯异常
+
+先核对 OLED 第二行的 `CAR`。阿克曼车型 `Akm` 通过前轮转向和后轮驱动走弧线，车身静止时无法原地自转。测试默认采用前进转弯，适用于阿克曼底盘。确认底盘支持原地自转时，可用 `turn_in_place:=true` 对比纯角速度命令。
+
+使用 `turn_only:=true` 可以先向前右转、停顿，再向前左转，每次发 `0.10 m/s` 和 `±0.30 rad/s` 约 5.24 秒。这样可以区分右转方向单独失效和长序列末尾才失效。留出弧线行驶空间并标记起始朝向。右转段没有检测到转动时，测试会停车并取消剩余动作。 [L150 手册第 4、7–8、15 页](<../../../doc/L150-C30D SE避障巡线雷达小车用户手册_2026.10.29.pdf>)
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select chassis_driver sense_slam
+source install/setup.bash
+ros2 launch sense_slam wheel_imu_test.launch.py move:=true turn_only:=true use_rviz:=false
+```
+
+每段结束时查找 `turn right feedback` 或 `turn left feedback`。日志分别列出轮速计和 IMU 积分转角、角速度峰值，以及该段最低的上报电压。左转预期为正，右转预期为负。两组角度应和地面标记比较。底盘上报电压和 OLED 读数有差异时，以 OLED 或实测电压核对转弯期间是否掉压。

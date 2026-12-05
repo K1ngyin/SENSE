@@ -4,6 +4,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -13,6 +14,13 @@ def generate_launch_description():
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
             "move", default_value="false", description="Execute the timed motion test once."
+        ),
+        DeclareLaunchArgument(
+            "turn_only", default_value="false", description="Test turns only, starting with right."
+        ),
+        DeclareLaunchArgument(
+            "turn_in_place", default_value="false",
+            description="Use zero forward speed in turns for a chassis that can turn in place.",
         ),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
         IncludeLaunchDescription(
@@ -52,6 +60,12 @@ def generate_launch_description():
             package="chassis_driver",
             executable="chassis_motion_test",
             output="screen",
+            parameters=[{
+                "turn_only": ParameterValue(LaunchConfiguration("turn_only"), value_type=bool),
+                "turn_in_place": ParameterValue(
+                    LaunchConfiguration("turn_in_place"), value_type=bool
+                ),
+            }],
             condition=IfCondition(LaunchConfiguration("move")),
         ),
     ])
