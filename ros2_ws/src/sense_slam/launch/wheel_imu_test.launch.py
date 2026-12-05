@@ -1,0 +1,57 @@
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+
+def generate_launch_description():
+    slam_share = FindPackageShare("sense_slam")
+    return LaunchDescription([
+        DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
+        DeclareLaunchArgument(
+            "move", default_value="false", description="Execute the timed motion test once."
+        ),
+        DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                FindPackageShare("chassis_driver"), "launch", "chassis_driver.launch.py",
+            ])),
+            launch_arguments={
+                "port": LaunchConfiguration("port"),
+                "odom_topic": "/wheel/odom",
+                "cmd_vel_topic": "/chassis_test/cmd_vel",
+            }.items(),
+        ),
+        GroupAction(actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(PathJoinSubstitution([
+                    FindPackageShare("robot_description"), "launch", "robot_description.launch.py",
+                ])),
+                launch_arguments={"use_rviz": "false"}.items(),
+            ),
+        ]),
+        Node(
+            package="robot_localization",
+            executable="ekf_node",
+            name="wheel_imu_test_ekf",
+            output="screen",
+            parameters=[PathJoinSubstitution([slam_share, "config", "wheel_imu_test.yaml"])],
+            remappings=[("odometry/filtered", "/chassis_test/imu_odom")],
+        ),
+        Node(
+            package="rviz2",
+            executable="rviz2",
+            output="screen",
+            arguments=["-d", PathJoinSubstitution([slam_share, "rviz", "wheel_imu_test.rviz"])],
+            condition=IfCondition(LaunchConfiguration("use_rviz")),
+        ),
+        Node(
+            package="chassis_driver",
+            executable="chassis_motion_test",
+            output="screen",
+            condition=IfCondition(LaunchConfiguration("move")),
+        ),
+    ])

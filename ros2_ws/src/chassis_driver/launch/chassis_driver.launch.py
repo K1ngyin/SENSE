@@ -25,6 +25,11 @@ def generate_launch_description():
                 default_value="/odom",
                 description="Wheel odometry topic (use /wheel/odom with sense_slam)",
             ),
+            DeclareLaunchArgument(
+                "cmd_vel_topic",
+                default_value="/cmd_vel",
+                description="Velocity command topic for the chassis driver.",
+            ),
             Node(
                 package="chassis_driver",
                 executable="chassis_driver",
@@ -35,6 +40,7 @@ def generate_launch_description():
                     {
                         "port": LaunchConfiguration("port"),
                         "odom_topic": LaunchConfiguration("odom_topic"),
+                        "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
                     },
                 ],
             )

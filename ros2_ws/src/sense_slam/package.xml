@@ -23,6 +23,7 @@
   <exec_depend>rtabmap_msgs</exec_depend>
   <exec_depend>rtabmap_slam</exec_depend>
   <exec_depend>rtabmap_rviz_plugins</exec_depend>
+  <exec_depend>rviz2</exec_depend>
   <exec_depend>std_srvs</exec_depend>
 
   <export>

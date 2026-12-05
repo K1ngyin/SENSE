@@ -77,3 +77,25 @@ ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist \
 ```
 
 当前默认假设反馈速度按 X 前、Y 横向、Z 旋转表达，`vx/vy` 是编码器反馈速度，电机标志 `0` 表示使能、`1` 表示失能。新版手册定义反馈 Z 轴正方向为逆时针，驱动按该方向发布 `/odom` 并积分 yaw。IMU 轴向仍应结合主控板安装方向和 `imu_link` 外参核对。里程计协方差是初始配置值，需根据实测调参。
+
+## 轮式里程计与 IMU 动作测试
+
+在平坦空地上标出起点和互相垂直的两条方向线，把小车切到 APP 或 PS2 遥控模式。先停止正在运行的底盘驱动或 SLAM，测试启动文件会启动一套独立的底盘驱动、EKF 和 RViz2。用 `move:=true` 明确启用自动动作。按 `Ctrl+C` 可退出测试。
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select chassis_driver robot_description sense_slam
+source install/setup.bash
+ros2 launch sense_slam wheel_imu_test.launch.py move:=true
+```
+
+如需指定串口，可加 `port:=/dev/ttyUSB0`。省略 `move:=true` 时只打开观测。计算板无图形桌面时，加 `use_rviz:=false`，然后在同一 ROS 2 网络中有图形桌面的一端加载相同工作区并运行：
+
+```bash
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
+```
+
+收齐轮速、IMU、EKF 输出并连接到底盘命令话题后，静止等待 8 秒，再依次前进、后退、原地左转、沿新方向前进、后退、原地右转。直行段以 `0.10 m/s` 运行 3 秒，转弯段以 `0.30 rad/s` 运行约 5.24 秒，每段后停 2 秒。程序按时间发指令，目标约 30 cm 和 90°，实际位移和转角请与地面标记比对。测试只执行一轮。反馈中断时取消剩余动作，测试结束后 RViz2 保持打开。
+
+RViz2 固定坐标系为 `odom`，网格间距是 10 cm。橙色箭头是 `/wheel/odom`，表示轮编码器估算的位置和朝向。蓝色箭头和车模是 `/chassis_test/imu_odom`，其前进速度来自轮速计，朝向只由 IMU Z 轴角速度积分。观察左转时两组箭头是否都逆时针转向、转角是否与实车一致，再看转弯后的前进方向。可单独关闭一个显示项查看重合的箭头。

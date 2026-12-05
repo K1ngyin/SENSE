@@ -106,6 +106,8 @@ ros2 launch sense_slam sense_slam.launch.py \
 
 ## 4. 环境加载与一键 RViz2 启动
 
+本节用于查看 SLAM 地图。只排查轮式里程计和 IMU 时，请使用[第 7 节的测试启动方式和 RViz2 配置](#7-轮式里程计和-imu-动作测试)。
+
 先在另一终端启动第 3 节的 SLAM 节点并保持运行。若系统尚未安装 RViz2，先安装：
 
 ```bash
@@ -200,3 +202,52 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash
 ros2 param get /rtabmap Mem/IncrementalMemory
 ```
+
+## 7. 轮式里程计和 IMU 动作测试
+
+测试使用底盘驱动和专用 EKF，在 `odom` 坐标系中对比轮式里程计与 IMU 航向。先停止正在运行的 SLAM 或底盘驱动，避免两个节点同时使用串口。把车切到 APP 或 PS2 遥控模式，在平坦空地标出起点和两条垂直方向线。
+
+### 7.1 计算板有图形桌面
+
+下列命令启动底盘、专用 EKF、预设动作和对应的 RViz2。`use_rviz` 默认为 `true`，因此这时无需另开 RViz2。
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select chassis_driver robot_description sense_slam
+source install/setup.bash
+ros2 launch sense_slam wheel_imu_test.launch.py move:=true
+```
+
+需要指定串口时加 `port:=/dev/ttyUSB0`。想先静止检查两条轨迹是否有数据，可省略 `move:=true`。此时 RViz2 照常启动，预设动作保持关闭。结束观测后按 `Ctrl+C`，再用 `move:=true` 重新启动动作测试。
+
+### 7.2 计算板无图形桌面，或单独打开 RViz2
+
+先在有图形桌面的电脑上加载测试专用的 `wheel_imu_test.rviz`。该电脑也需要构建同一项目的工作区。分两台设备运行时，两端需要使用相同的 `ROS_DOMAIN_ID`，且 ROS 2 节点能通过网络互相发现。
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
+```
+
+然后在小车计算板上启动动作测试。如果测试节点已经在运行，可跳过这一步。
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
+```
+
+### 7.3 动作顺序和 RViz2 判读
+
+收到轮速、IMU 和 EKF 的反馈，并连上底盘命令订阅后，小车静止等待 8 秒。随后执行 **前进 → 后退 → 原地左转 → 沿新方向前进 → 后退 → 原地右转**，每段动作后停 2 秒。直行段以 `0.10 m/s` 运行 3 秒，转弯段以 `0.30 rad/s` 运行约 5.24 秒。约 30 cm 和 90° 是按指令计算的目标，实际距离和转角以地面标记为准。测试只跑一轮，结束后 RViz2 保持打开。反馈中断时会停车并取消剩余动作，按 `Ctrl+C` 可退出测试。
+
+| RViz2 显示项 | 话题 | 比较内容 |
+|---|---|---|
+| 橙色箭头 `Wheel odometry (orange)` | `/wheel/odom` | 轮编码器积分得到的位置和朝向 |
+| 蓝色箭头 `IMU heading with wheel speed (blue)` 和车模 | `/chassis_test/imu_odom` | 轮速计提供前进速度，IMU Z 轴角速度提供航向 |
+
+**Fixed Frame** 应显示为 `odom`，网格间距为 10 cm。左转时从上方看，两组箭头都应逆时针转向。先比较两组箭头的转向和角度，再和实车朝向核对，最后看转弯后的前进轨迹。箭头重合时可以临时关闭其中一个显示项。若没有箭头，在已加载环境的终端分别检查 `ros2 topic hz /wheel/odom` 和 `ros2 topic hz /chassis_test/imu_odom`。
