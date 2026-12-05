@@ -266,3 +266,5 @@ ros2 topic echo /battery_state --field voltage --once
 ```
 
 需要区分电机端和串口控制端时，观察动作期间 OLED 上 `A`、`B` 电机的目标速度和实际速度。目标速度始终为零，先查控制模式和底盘是否采纳了 ROS 指令。目标速度已有变化但实际速度为零，先查电机使能、供电和接线。
+
+如果原厂 APP 能让小车运动，验证串口控制前先断开手机的蓝牙遥控，并确认计算板接在主控的 `UART3` ROS 通信口。驱动首次成功向串口写入非零速度后，会打印 `First nonzero command written` 和原始字节。预设前进速度 `0.10 m/s` 对应 `7b 00 00 00 64 00 00 00 00 1f 7d`。`/diagnostics` 中的 `nonzero_command_frame_sent_count` 和 `last_nonzero_command_frame_hex` 在停车后仍可查询。这些字段记录主机串口写入结果，STM32 是否采纳指令仍需看 OLED 的目标速度。

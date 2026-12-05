@@ -74,6 +74,8 @@ class ChassisDriverNode(Node):
         self._cmd_last_received_monotonic: Optional[float] = None
         self._cmd_state = "waiting"
         self._cmd_tx_count = 0
+        self._cmd_nonzero_tx_count = 0
+        self._cmd_last_nonzero_frame = b""
         self._cmd_rx_count = 0
         self._cmd_timeout_count = 0
         self._cmd_saturation_count = 0
@@ -338,11 +340,20 @@ class ChassisDriverNode(Node):
                             raise serial.SerialTimeoutException(
                                 f"short command write: {written}/{len(command)} bytes"
                             )
+                        first_nonzero_command = False
                         with self._state_lock:
                             self._cmd_tx_count += 1
+                            if any(command[3:9]):
+                                first_nonzero_command = self._cmd_nonzero_tx_count == 0
+                                self._cmd_nonzero_tx_count += 1
+                                self._cmd_last_nonzero_frame = command
                             self._cmd_state = command_state
                             self._cmd_last_transmitted_vx = vx_m_s
                             self._cmd_last_transmitted_wz = wz_ros_rad_s
+                        if first_nonzero_command:
+                            self.get_logger().info(
+                                f"First nonzero command written to {port_path}: {command.hex(' ')}"
+                            )
                         next_command_time = now + command_period
 
             except (serial.SerialException, OSError) as error:
@@ -565,6 +576,8 @@ class ChassisDriverNode(Node):
             cmd_state = self._cmd_state
             cmd_last_received = self._cmd_last_received_monotonic
             cmd_tx_count = self._cmd_tx_count
+            cmd_nonzero_tx_count = self._cmd_nonzero_tx_count
+            cmd_last_nonzero_frame = self._cmd_last_nonzero_frame
             cmd_rx_count = self._cmd_rx_count
             cmd_timeout_count = self._cmd_timeout_count
             cmd_saturation_count = self._cmd_saturation_count
@@ -645,6 +658,8 @@ class ChassisDriverNode(Node):
             ("cmd_vel_age_s", "unknown" if cmd_age is None else f"{cmd_age:.3f}"),
             ("cmd_vel_received_count", str(cmd_rx_count)),
             ("command_frame_sent_count", str(cmd_tx_count)),
+            ("nonzero_command_frame_sent_count", str(cmd_nonzero_tx_count)),
+            ("last_nonzero_command_frame_hex", cmd_last_nonzero_frame.hex(" ") or "none"),
             ("command_timeout_count", str(cmd_timeout_count)),
             ("command_saturation_count", str(cmd_saturation_count)),
             ("unsupported_command_count", str(cmd_unsupported_count)),
