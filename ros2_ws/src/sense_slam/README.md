@@ -251,3 +251,18 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
 | 蓝色箭头 `IMU heading with wheel speed (blue)` 和车模 | `/chassis_test/imu_odom` | 轮速计提供前进速度，IMU Z 轴角速度提供航向 |
 
 **Fixed Frame** 应显示为 `odom`，网格间距为 10 cm。左转时从上方看，两组箭头都应逆时针转向。先比较两组箭头的转向和角度，再和实车朝向核对，最后看转弯后的前进轨迹。箭头重合时可以临时关闭其中一个显示项。若没有箭头，在已加载环境的终端分别检查 `ros2 topic hz /wheel/odom` 和 `ros2 topic hz /chassis_test/imu_odom`。
+
+### 7.4 已发动作指令，但小车没有动
+
+测试根据底盘反馈确认动作是否发生。直行段结束时，轮速反馈的前向速度绝对值峰值低于 `0.02 m/s` 会停止测试。转弯段用轮速和 IMU 的 Z 轴角速度检查，两路绝对值峰值都低于 `0.05 rad/s` 时停止。停止时会发零速，并打印底盘上报的电池电压。
+
+先看主控 OLED 最后一行，核对模式、使能和电压。L150 手册要求从 `APP` 或 `PS2` 模式接收 ROS 控制，且电机使能开关为 `ON`。手册给出的低压报警阈值为 `10.2 V`，低于 `10.0 V` 会触发停机保护。OLED 电压也很低时，检查小车电池、供电开关和电池插头。若 OLED 电压正常而 ROS 的读数相差很大，记下两边的实际电压，核对固件反馈字段，再判断是供电问题还是电压上报问题。 [L150 手册第 4–5、24–26 页](<../../../doc/L150-C30D SE避障巡线雷达小车用户手册_2026.10.29.pdf>)
+
+在另一个已加载环境的终端，查看正在运行的底盘诊断和电池上报。
+
+```bash
+ros2 topic echo /diagnostics --filter 'any(s.name == "chassis_driver/serial_feedback" for s in m.status)' --once
+ros2 topic echo /battery_state --field voltage --once
+```
+
+需要区分电机端和串口控制端时，观察动作期间 OLED 上 `A`、`B` 电机的目标速度和实际速度。目标速度始终为零，先查控制模式和底盘是否采纳了 ROS 指令。目标速度已有变化但实际速度为零，先查电机使能、供电和接线。
