@@ -96,7 +96,7 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true
 rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
 ```
 
-默认按 AKM（阿克曼）底盘执行。收齐反馈后等待 8 秒，以 `0.10 m/s` 直行 1 m，沿圆弧向右转至航向变化约 90°，再直行 1 m 并停车。转弯时每次最多前进 1 秒，随后发送零速，等轮速和 IMU 确认停稳。IMU 累计角度包含发出零速后的余转，并用于决定是否继续转弯或开始第二段直行。若 2 秒内无法确认停稳、停稳后转角超过 94° 或反馈中断，测试持续发送零速，直到关闭测试。两段直行分别用里程计计程，第一段可用 `first_straight_m` 调整。终端会打印直行位移、停稳时的角度和估计转弯半径。
+默认按 AKM（阿克曼）底盘发送定时指令。启动后先发送零速 8 秒，再以 `0.10 m/s` 直行 10 秒，以 `0.10 m/s` 和 `+0.40 rad/s` 向右转 4 秒，再以 `0.10 m/s` 直行 10 秒，最后持续发送零速。各阶段直接按时间切换，轮式里程计和 IMU 用于记录和显示。实际位移和转角取决于底盘。用 `first_straight_m` 调整第一段的标称距离，用 `right_turn_seconds` 调整右转指令时长。
 
 默认 `right_turn_positive:=true` 按已测底盘的转向极性发送指令。如果底盘使用 ROS 标准的负角速度右转，启动时加 `right_turn_positive:=false`。支持原地转向的底盘可加 `turn_in_place:=true`。`turn_only:=true` 保留原有的定时右转和左转诊断。要先验证转向和停车，可加 `turn_probe:=true` 只发一次 1 秒右转，并持续发零速等待停稳确认。
 

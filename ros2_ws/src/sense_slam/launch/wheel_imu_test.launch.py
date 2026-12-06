@@ -14,7 +14,7 @@ def generate_launch_description():
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
             "move", default_value="false",
-            description="Drive 1 m, turn right 90 degrees in arcs with verified stops, then drive 1 m.",
+            description="Run timed forward, right turn, and forward commands, then send zero velocity.",
         ),
         DeclareLaunchArgument(
             "turn_only", default_value="false", description="Test turns only, starting with right."
@@ -33,7 +33,11 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "first_straight_m", default_value="1.0",
-            description="Length in meters of the straight before the right turn.",
+            description="Nominal first straight distance used to calculate its command duration.",
+        ),
+        DeclareLaunchArgument(
+            "right_turn_seconds", default_value="4.0",
+            description="Duration of the nominal trajectory's right-turn command in seconds.",
         ),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
         IncludeLaunchDescription(
@@ -74,6 +78,10 @@ def generate_launch_description():
             executable="chassis_motion_test",
             output="screen",
             parameters=[{
+                "timed_trajectory": True,
+                "right_turn_seconds": ParameterValue(
+                    LaunchConfiguration("right_turn_seconds"), value_type=float
+                ),
                 "turn_only": ParameterValue(LaunchConfiguration("turn_only"), value_type=bool),
                 "turn_probe": ParameterValue(LaunchConfiguration("turn_probe"), value_type=bool),
                 "right_turn_positive": ParameterValue(

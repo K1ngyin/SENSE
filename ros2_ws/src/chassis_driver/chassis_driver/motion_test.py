@@ -62,6 +62,7 @@ TURN_STEPS = (COUNTDOWN, RIGHT, PAUSE, LEFT, FINAL_STOP)
 
 STRAIGHT_DISTANCE = 1.0
 ARC_TURN_SPEED = 0.40
+TIMED_TURN_SECONDS = 4.0
 ARC_TURN_TIMEOUT = 90.0
 TURN_STOP_MARGIN = math.radians(2)
 TURN_HEADING_TOLERANCE = math.radians(4)
@@ -70,11 +71,23 @@ PROGRESS_TIMEOUT = 6.0
 SETTLE = Step("settle", 0.6, wait_for_stop=True)
 
 
-def right_angle_steps(turn_in_place, first_straight_m=STRAIGHT_DISTANCE):
+def right_angle_steps(turn_in_place, first_straight_m=STRAIGHT_DISTANCE, *,
+                      timed=False, turn_sign=1.0, turn_seconds=TIMED_TURN_SECONDS):
     if not math.isfinite(first_straight_m) or first_straight_m <= 0.0:
         raise ValueError("first_straight_m must be finite and positive")
 
     speed = 0.08 if turn_in_place else LINEAR_SPEED
+    if timed:
+        if not math.isfinite(turn_seconds) or turn_seconds <= 0.0:
+            raise ValueError("right_turn_seconds must be finite and positive")
+        return (
+            replace(COUNTDOWN, wait_for_stop=False),
+            Step("first straight", first_straight_m / speed, linear_x=speed),
+            Step("right turn", turn_seconds, linear_x=0.0 if turn_in_place else speed,
+                 angular_z=-turn_sign * ARC_TURN_SPEED),
+            Step("second straight", STRAIGHT_DISTANCE / speed, linear_x=speed),
+        )
+
     return (
         COUNTDOWN,
         Step("first straight", 10.0, speed, distance=first_straight_m, heading_change=0.0),
@@ -114,6 +127,9 @@ class ChassisMotionTest(Node):
         self.declare_parameter("turn_in_place", False)
         self.declare_parameter("right_turn_positive", True)
         self.declare_parameter("first_straight_m", STRAIGHT_DISTANCE)
+        self.declare_parameter("timed_trajectory", False)
+        self.declare_parameter("right_turn_seconds", TIMED_TURN_SECONDS)
+        self._timed = False
         self._turn_sign = -1.0 if self.get_parameter("right_turn_positive").value else 1.0
         turn_in_place = self.get_parameter("turn_in_place").value
         if self.get_parameter("turn_probe").value:
@@ -126,7 +142,12 @@ class ChassisMotionTest(Node):
                 for step in TURN_STEPS
             )
         else:
-            self._steps = right_angle_steps(turn_in_place, self.get_parameter("first_straight_m").value)
+            self._timed = self.get_parameter("timed_trajectory").value
+            self._steps = right_angle_steps(
+                turn_in_place, self.get_parameter("first_straight_m").value,
+                timed=self._timed, turn_sign=self._turn_sign,
+                turn_seconds=self.get_parameter("right_turn_seconds").value,
+            )
         self._pose: Pose | None = None
         self._step_pose: Pose | None = None
         self._progress = 0.0
@@ -141,13 +162,14 @@ class ChassisMotionTest(Node):
         self._gyro_yaw_rate = math.nan
         self._publisher = self.create_publisher(Twist, "/chassis_test/cmd_vel", 1)
         self._feedback_times = {"wheel": -math.inf, "imu": -math.inf, "estimate": -math.inf}
-        feedback_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.create_subscription(Odometry, "/wheel/odom", self._on_wheel, feedback_qos)
-        self.create_subscription(Imu, "/imu/data_raw", self._on_imu, feedback_qos)
-        self.create_subscription(
-            Odometry, "/chassis_test/imu_odom", self._on_estimate, feedback_qos
-        )
-        self.create_subscription(BatteryState, "/battery_state", self._on_battery, feedback_qos)
+        if not self._timed:
+            feedback_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+            self.create_subscription(Odometry, "/wheel/odom", self._on_wheel, feedback_qos)
+            self.create_subscription(Imu, "/imu/data_raw", self._on_imu, feedback_qos)
+            self.create_subscription(
+                Odometry, "/chassis_test/imu_odom", self._on_estimate, feedback_qos
+            )
+            self.create_subscription(BatteryState, "/battery_state", self._on_battery, feedback_qos)
 
         self._start_deadline = time.monotonic() + 20.0
         self._step_index = None
@@ -158,10 +180,10 @@ class ChassisMotionTest(Node):
         self._imu_yaw = YawFeedback()
         self._battery_voltage = math.nan
         self._minimum_battery_voltage = math.inf
-        self._timer = self.create_timer(
-            0.05, self._tick, clock=Clock(clock_type=ClockType.STEADY_TIME)
-        )
-        self.get_logger().info("Waiting up to 20 seconds for chassis and IMU odometry feedback.")
+        callback = self._tick_timed if self._timed else self._tick
+        self._timer = self.create_timer(0.05, callback, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        if not self._timed:
+            self.get_logger().info("Waiting up to 20 seconds for chassis and IMU odometry feedback.")
 
     def _on_wheel(self, message):
         self._feedback_times["wheel"] = time.monotonic()
@@ -223,7 +245,12 @@ class ChassisMotionTest(Node):
         self._command = Twist()
         self._command.linear.x = step.linear_x
         self._command.angular.z = step.angular_z
-        if step.angular_z and step.heading_change is not None:
+        if self._timed:
+            self.get_logger().info(
+                f"{step.name}: {duration:.2f} s, linear.x={step.linear_x:.2f} m/s, "
+                f"angular.z={step.angular_z:+.2f} rad/s."
+            )
+        elif step.angular_z and step.heading_change is not None:
             target = math.degrees(step.heading_change)
             self.get_logger().info(f"{step.name}: target heading change {target:+.0f} deg")
         elif step.heading_change is not None:
@@ -367,6 +394,24 @@ class ChassisMotionTest(Node):
                 f"Wheel speed {self._wheel_speed:.3f} m/s, wheel yaw {self._wheel_yaw_rate:+.3f} rad/s, "
                 f"IMU yaw {self._gyro_yaw_rate:+.3f} rad/s. If the chassis is moving, use the hardware stop."
             )
+
+    def _tick_timed(self):
+        now = time.monotonic()
+        if self._stop_latched:
+            self._publish_command(Twist(), now)
+            return
+
+        if self._step_index is None:
+            self._begin_step(0, now)
+        elif now >= self._step_end:
+            next_step = self._step_index + 1
+            if next_step == len(self._steps):
+                self.stop()
+                self.get_logger().info("Timed trajectory complete; holding zero velocity.")
+                return
+            self._begin_step(next_step, now)
+
+        self._publish_command(self._command, now)
 
     def _tick(self):
         now = time.monotonic()
