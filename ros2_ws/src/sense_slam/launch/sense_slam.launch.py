@@ -114,6 +114,13 @@ def _launch_rtabmap(context, database_path, localization, replay):
         # Place depth observations using odometry poses during mapping.
         parameters.update({
             "Kp/MaxFeatures": "-1",
+            # Integrate free-space observations even while the robot is stopped.
+            "RGBD/LinearUpdate": "0.0",
+            "RGBD/AngularUpdate": "0.0",
+            "Grid/RayTracing": "true",
+            # Limit the number of clear observations needed after repeated hits.
+            "GridGlobal/ProbMiss": "0.35",
+            "GridGlobal/ProbClampingMax": "0.90",
             "RGBD/NeighborLinkRefining": "false",
             "RGBD/ProximityBySpace": "false",
             "RGBD/ProximityByTime": "false",

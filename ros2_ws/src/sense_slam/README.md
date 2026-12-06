@@ -23,6 +23,8 @@ flowchart TD
 
 RTAB-Map 用图像时刻的 `odom → base_link` TF 将深度观测放入二维栅格。默认建图使用静态的 `map → odom`，并关闭建图后端的视觉特征提取、回环检测和位姿图优化。`localization:=true` 使用含视觉特征的旧数据库，RTAB-Map 通过 `map → odom` 将当前轨迹对齐到旧地图。
 
+建图时，RTAB-Map 即使在车体静止时也会以最高 1 Hz 的频率融合深度栅格。动态物体移开后，相机观测到地面或后方物体时，射线穿过的旧占用格会随着多次有效观测更新为空闲。缺少有效空闲观测时，保留原有占用。可在 RViz 的 `Map` 显示项中查看 `/map` 的变化。
+
 `robot_state_publisher` 发布车体和传感器之间的安装变换。
 
 ```text
