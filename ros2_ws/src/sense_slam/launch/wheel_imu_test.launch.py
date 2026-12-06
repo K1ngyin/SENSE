@@ -13,7 +13,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
-            "move", default_value="false", description="Execute the timed motion test once."
+            "move", default_value="false", description="Execute the compact motion test once."
         ),
         DeclareLaunchArgument(
             "turn_only", default_value="false", description="Test turns only, starting with right."
@@ -21,6 +21,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "turn_in_place", default_value="false",
             description="Use zero forward speed in turns for a chassis that can turn in place.",
+        ),
+        DeclareLaunchArgument(
+            "right_turn_positive", default_value="true",
+            description="Send a positive angular command for clockwise turns in the loop test.",
         ),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
         IncludeLaunchDescription(
@@ -62,6 +66,9 @@ def generate_launch_description():
             output="screen",
             parameters=[{
                 "turn_only": ParameterValue(LaunchConfiguration("turn_only"), value_type=bool),
+                "right_turn_positive": ParameterValue(
+                    LaunchConfiguration("right_turn_positive"), value_type=bool
+                ),
                 "turn_in_place": ParameterValue(
                     LaunchConfiguration("turn_in_place"), value_type=bool
                 ),

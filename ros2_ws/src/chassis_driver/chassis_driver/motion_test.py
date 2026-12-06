@@ -1,4 +1,4 @@
-"""Send one timed motion sequence for comparing wheel and IMU odometry."""
+"""Run a compact motion test for comparing wheel and IMU odometry."""
 
 from dataclasses import dataclass, replace
 import math
@@ -20,11 +20,28 @@ class Step:
     seconds: float
     linear_x: float = 0.0
     angular_z: float = 0.0
+    distance: float = 0.0
+    heading: float | None = None
+    return_to_start: bool = False
+
+
+@dataclass(frozen=True)
+class Pose:
+    x: float
+    y: float
+    yaw: float
+
+    def displacement_to(self, other):
+        return other.x - self.x, other.y - self.y
+
+
+def angle_error(target, current):
+    difference = target - current
+    return math.atan2(math.sin(difference), math.cos(difference))
 
 
 LINEAR_SPEED = 0.10
 TURN_SPEED = 0.30
-STRAIGHT_SECONDS = 0.30 / LINEAR_SPEED
 TURN_SECONDS = (math.pi / 2.0) / TURN_SPEED
 FEEDBACK_TIMEOUT = 0.5
 MIN_LINEAR_FEEDBACK = 0.02
@@ -36,22 +53,40 @@ LEFT = Step("turn left", TURN_SECONDS, linear_x=LINEAR_SPEED, angular_z=TURN_SPE
 RIGHT = Step("turn right", TURN_SECONDS, linear_x=LINEAR_SPEED, angular_z=-TURN_SPEED)
 FINAL_STOP = Step("final stop", 2.0)
 
-STEPS = (
-    COUNTDOWN,
-    Step("forward", STRAIGHT_SECONDS, linear_x=LINEAR_SPEED),
-    PAUSE,
-    Step("reverse", STRAIGHT_SECONDS, linear_x=-LINEAR_SPEED),
-    PAUSE,
-    LEFT,
-    PAUSE,
-    Step("forward after the left turn", STRAIGHT_SECONDS, linear_x=LINEAR_SPEED),
-    PAUSE,
-    Step("reverse", STRAIGHT_SECONDS, linear_x=-LINEAR_SPEED),
-    PAUSE,
-    RIGHT,
-    FINAL_STOP,
-)
 TURN_STEPS = (COUNTDOWN, RIGHT, PAUSE, LEFT, FINAL_STOP)
+
+LOOP_SIDE = 0.20
+LOOP_SPEED = 0.08
+LOOP_TURN_SPEED = 0.40
+LOOP_ARC_SPEED = 0.05
+RETURN_TOLERANCE = 0.05
+HEADING_TOLERANCE = math.radians(4)
+MAX_DISTANCE_FROM_START = 0.80
+MAX_TURN_DISPLACEMENT = 0.32
+MAX_HOME_HEADING_ERROR = math.radians(45)
+SETTLE = Step("settle", 0.6)
+
+
+def loop_steps(turn_in_place):
+    arc_speed = 0.0 if turn_in_place else LOOP_ARC_SPEED
+    # The square starts at a sharp corner; allow for the three rounded corners.
+    first_leg = LOOP_SIDE + arc_speed / LOOP_TURN_SPEED
+    quarter_turn = math.pi / 2.0
+    steps = [COUNTDOWN, Step("forward", 10.0, LOOP_SPEED, distance=first_leg, heading=0.0)]
+    for corner in range(1, 4):
+        heading = -corner * quarter_turn
+        steps.extend((
+            SETTLE,
+            Step(f"right turn {corner}/3", 18.0, arc_speed, -LOOP_TURN_SPEED, heading=heading),
+            SETTLE,
+        ))
+        if corner < 3:
+            steps.append(Step("forward", 10.0, LOOP_SPEED, distance=LOOP_SIDE, heading=heading))
+    steps.extend((
+        Step("return to start", 14.0, LOOP_ARC_SPEED, heading=-3 * quarter_turn, return_to_start=True),
+        FINAL_STOP,
+    ))
+    return steps
 
 
 @dataclass
@@ -79,10 +114,19 @@ class ChassisMotionTest(Node):
         super().__init__("chassis_motion_test")
         self.declare_parameter("turn_only", False)
         self.declare_parameter("turn_in_place", False)
-        steps = TURN_STEPS if self.get_parameter("turn_only").value else STEPS
-        if self.get_parameter("turn_in_place").value:
-            steps = tuple(replace(step, linear_x=0.0) if step.angular_z else step for step in steps)
-        self._steps = steps
+        self.declare_parameter("right_turn_positive", True)
+        turn_in_place = self.get_parameter("turn_in_place").value
+        if self.get_parameter("turn_only").value:
+            self._steps = tuple(
+                replace(step, linear_x=0.0) if turn_in_place and step.angular_z else step
+                for step in TURN_STEPS
+            )
+        else:
+            self._steps = loop_steps(turn_in_place)
+        self._turn_sign = -1.0 if self.get_parameter("right_turn_positive").value else 1.0
+        self._pose: Pose | None = None
+        self._start_pose: Pose | None = None
+        self._step_pose: Pose | None = None
         self._publisher = self.create_publisher(Twist, "/chassis_test/cmd_vel", 1)
         self._feedback_times = {"wheel": -math.inf, "imu": -math.inf, "estimate": -math.inf}
         feedback_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -117,7 +161,16 @@ class ChassisMotionTest(Node):
         self._feedback_times["imu"] = time.monotonic()
         self._imu_yaw.update(message.angular_velocity.z, message.header.stamp)
 
-    def _on_estimate(self, _message):
+    def _on_estimate(self, message):
+        pose = message.pose.pose
+        x, y = pose.position.x, pose.position.y
+        q = pose.orientation
+        if not all(math.isfinite(value) for value in (x, y, q.x, q.y, q.z, q.w)):
+            return
+        if math.hypot(q.x, q.y, q.z, q.w) < 1e-6:
+            return
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y**2 + q.z**2))
+        self._pose = Pose(x, y, yaw)
         self._feedback_times["estimate"] = time.monotonic()
 
     def _on_battery(self, message):
@@ -144,15 +197,62 @@ class ChassisMotionTest(Node):
         self._command = Twist()
         self._command.linear.x = step.linear_x
         self._command.angular.z = step.angular_z
-        self.get_logger().info(f"{step.name}: {step.seconds:.2f} s")
+        self._step_pose = self._pose
+        if step.heading is not None and self._start_pose is None:
+            self._start_pose = self._pose
+        if step.angular_z and step.heading is not None:
+            target = math.degrees(step.heading)
+            self.get_logger().info(f"{step.name}: target heading {target:+.0f} deg from start")
+        elif step.distance:
+            self.get_logger().info(f"{step.name}: {step.distance:.2f} m")
+        else:
+            self.get_logger().info(f"{step.name}: up to {step.seconds:.2f} s")
+
+    def _loop_command(self, step):
+        pose = self._pose
+        dx, dy = pose.displacement_to(self._start_pose)
+        distance_home = math.hypot(dx, dy)
+        if distance_home > MAX_DISTANCE_FROM_START:
+            raise RuntimeError(f"chassis exceeded {MAX_DISTANCE_FROM_START:.2f} m from the start")
+
+        heading = self._start_pose.yaw + step.heading
+        error = angle_error(heading, pose.yaw)
+        command = Twist()
+        command.linear.x = step.linear_x
+        if step.angular_z:
+            if angle_error(pose.yaw, self._step_pose.yaw) > math.radians(8):
+                raise RuntimeError("IMU measured a left turn; check right_turn_positive")
+            if error >= -HEADING_TOLERANCE:
+                return None
+            if math.hypot(*self._step_pose.displacement_to(pose)) >= MAX_TURN_DISPLACEMENT:
+                raise RuntimeError("not enough right turn within the available arc distance")
+            command.angular.z = self._turn_sign * step.angular_z
+            return command
+
+        if step.return_to_start:
+            if distance_home <= RETURN_TOLERANCE:
+                return None
+            error = angle_error(math.atan2(dy, dx), pose.yaw)
+            if abs(error) > MAX_HOME_HEADING_ERROR:
+                raise RuntimeError("start is outside the forward return path")
+        else:
+            moved_x, moved_y = self._step_pose.displacement_to(pose)
+            progress = moved_x * math.cos(heading) + moved_y * math.sin(heading)
+            if progress >= step.distance:
+                return None
+
+        correction = max(-0.25, min(0.25, error * 1.5))
+        command.angular.z = self._turn_sign * correction
+        return command
 
     def _check_step_feedback(self, step):
         peak_angular_speed = max(self._wheel_yaw.peak_rate, self._imu_yaw.peak_rate)
         if step.angular_z:
             battery = self._minimum_battery_voltage
             battery_text = f"{battery:.3f} V" if math.isfinite(battery) else "unknown"
+            turn_sign = self._turn_sign if step.heading is not None else 1.0
             self.get_logger().info(
-                f"{step.name} feedback: target {step.angular_z:+.3f} rad/s, "
+                f"{step.name} feedback: angular.z sent {turn_sign * step.angular_z:+.3f} rad/s, "
                 f"peak wheel speed {self._peak_linear_speed:.3f} m/s, "
                 f"wheel {math.degrees(self._wheel_yaw.angle):+.1f} deg "
                 f"(peak {self._wheel_yaw.peak_rate:.3f} rad/s), "
@@ -193,18 +293,41 @@ class ChassisMotionTest(Node):
             self.stop()
             self.get_logger().error(f"Test stopped. Lost: {', '.join(missing)}. Relaunch to retry.")
             return
-        elif now >= self._step_end:
-            if not self._check_step_feedback(self._steps[self._step_index]):
+        step = self._steps[self._step_index]
+        command = self._command if now < self._step_end else None
+        if step.heading is not None:
+            try:
+                command = self._loop_command(step)
+                if command is not None and now >= self._step_end:
+                    raise RuntimeError("motion target timed out")
+            except RuntimeError as error:
                 self.stop()
+                self.get_logger().error(f"Test stopped during '{step.name}': {error}.")
                 return
-            next_step = self._step_index + 1
-            if next_step == len(self._steps):
-                self.stop()
-                self.get_logger().info("Test complete. RViz remains available to inspect the motion.")
-                return
-            self._begin_step(next_step, now)
 
-        self._publisher.publish(self._command)
+        if command is not None:
+            self._publisher.publish(command)
+            return
+
+        if (step.heading is None or step.angular_z) and not self._check_step_feedback(step):
+            self.stop()
+            return
+        next_step = self._step_index + 1
+        if next_step < len(self._steps):
+            self._begin_step(next_step, now)
+            if self._steps[next_step].heading is None:
+                self._publisher.publish(self._command)
+            return
+
+        self.stop()
+        if self._start_pose is not None:
+            offset = math.hypot(*self._start_pose.displacement_to(self._pose))
+            logger = self.get_logger()
+            if offset > RETURN_TOLERANCE:
+                logger.warning(f"Stopped {offset:.2f} m from start in odometry, outside the return tolerance.")
+            else:
+                logger.info(f"Estimated stop distance from start: {offset:.2f} m.")
+        self.get_logger().info("Test complete. RViz remains available to inspect the motion.")
 
 
 def main(args=None):
