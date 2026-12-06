@@ -3,6 +3,9 @@ ssh ucas@100.84.21.48
 /home/ucas/project/SENSE
 
 tmux new -s pi
+## 重启终端
+tmux list-panes -a
+tmux respawn-pane -k -t %3
 
 ## 远程仓库输入这个命令
 git init
