@@ -100,6 +100,19 @@ def generate_launch_description():
         remappings=[("odometry/filtered", "/odometry/filtered")],
     )
 
+    imu_trail_ekf = Node(
+        package="robot_localization",
+        executable="ekf_node",
+        name="wheel_imu_test_ekf",
+        namespace="chassis_test",
+        output="screen",
+        parameters=[
+            os.path.join(slam_share, "config", "wheel_imu_test.yaml"),
+            {"publish_tf": False},
+        ],
+        remappings=[("odometry/filtered", "imu_odom")],
+    )
+
     visual_odometry = Node(
         package="rtabmap_odom",
         executable="rgbd_odometry",
@@ -238,6 +251,7 @@ def generate_launch_description():
             camera_driver,
             chassis_driver,
             ekf,
+            imu_trail_ekf,
             visual_odometry,
             visual_odom_gate,
             rtabmap,
