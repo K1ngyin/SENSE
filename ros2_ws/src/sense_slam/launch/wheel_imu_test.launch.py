@@ -14,7 +14,7 @@ def generate_launch_description():
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
             "move", default_value="false",
-            description="Drive 1 m, follow a 90-degree right arc, then drive 1 m and stop.",
+            description="Drive 1 m, turn right 90 degrees in arcs with verified stops, then drive 1 m.",
         ),
         DeclareLaunchArgument(
             "turn_only", default_value="false", description="Test turns only, starting with right."
