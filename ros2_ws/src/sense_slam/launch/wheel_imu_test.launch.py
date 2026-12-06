@@ -68,7 +68,7 @@ def generate_launch_description():
             executable="ekf_node",
             name="wheel_imu_test_ekf",
             output="screen",
-            parameters=[PathJoinSubstitution([slam_share, "config", "wheel_imu_test.yaml"])],
+            parameters=[PathJoinSubstitution([slam_share, "config", "ekf.yaml"])],
             remappings=[("odometry/filtered", "/chassis_test/imu_odom")],
         ),
         Node(

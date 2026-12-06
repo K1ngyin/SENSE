@@ -1,4 +1,4 @@
-ekf_filter_node:
+/**:
   ros__parameters:
     frequency: 30.0
     sensor_timeout: 0.25
@@ -14,8 +14,8 @@ ekf_filter_node:
     base_link_frame: base_link
     world_frame: odom
 
-    # Wheel odometry provides forward velocity. The IMU provides yaw rate.
-    odom0: /wheel/odom
+    # Share the same inputs in SLAM and the motion test. Use wheel vx only.
+    odom0: /wheel/odom_raw
     odom0_config: [false, false, false,
                    false, false, false,
                    true,  false, false,

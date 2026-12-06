@@ -62,11 +62,29 @@ Visualization Manager:
         Value: /rtabmap/mapData
       Value: true
     - Class: rviz_default_plugins/Odometry
-      Name: IMU heading with wheel speed (blue)
+      Name: Chassis odometry (orange)
       Enabled: true
       Topic:
         Reliability Policy: Best Effort
-        Value: /chassis_test/imu_odom
+        Value: /wheel/odom
+      Keep: 160
+      Position Tolerance: 0.04
+      Angle Tolerance: 0.16
+      Shape:
+        Value: Arrow
+        Color: 255; 166; 46
+        Shaft Length: 0.07
+        Shaft Radius: 0.009
+        Head Length: 0.03
+        Head Radius: 0.02
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/Odometry
+      Name: SLAM EKF odometry (blue)
+      Enabled: true
+      Topic:
+        Reliability Policy: Best Effort
+        Value: /odometry/filtered
       Keep: 160
       Position Tolerance: 0.04
       Angle Tolerance: 0.16

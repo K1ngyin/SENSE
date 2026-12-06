@@ -28,7 +28,7 @@ angular_velocity_rad_s = raw_count * radians(2000.0) / 32768.0
 | 蓝线 | `/chassis_test/imu_odom` | 轮速 | EKF 对轮速及 IMU Z 轴角速度做预测与更新 |
 | 原始轮式参考，需手动添加 | `/wheel/odom_raw` | 轮速 | 用 STM32 上报的轮式角速度直接积分 |
 
-修复后橙线和蓝线共用轮速与 IMU，因此两条线接近是预期结果。要量化**纯轮式航向误差**，比较原始轮式参考和蓝线。也可以加 `odom_yaw_source:=wheel`，让橙线显示纯轮式结果。 [底盘里程计实现](../../ros2_ws/src/chassis_driver/chassis_driver/serial_driver_node.py) · [测试 EKF 配置](../../ros2_ws/src/sense_slam/config/wheel_imu_test.yaml) · [RViz 配置](../../ros2_ws/src/sense_slam/rviz/wheel_imu_test.rviz)
+修复后橙线和蓝线共用轮速与 IMU，因此两条线接近是预期结果。要量化**纯轮式航向误差**，比较原始轮式参考和蓝线。也可以加 `odom_yaw_source:=wheel`，让橙线显示纯轮式结果。 [底盘里程计实现](../../ros2_ws/src/chassis_driver/chassis_driver/serial_driver_node.py) · [SLAM 与运动测试共用的 EKF 配置](../../ros2_ws/src/sense_slam/config/ekf.yaml) · [RViz 配置](../../ros2_ws/src/sense_slam/rviz/wheel_imu_test.rviz)
 
 同一组虚拟串口右转输入的验证结果如下。这些数值用于验证代码走向，实车误差以现场采集为准。
 

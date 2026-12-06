@@ -1,3 +1,4 @@
+# Standalone compatibility profile. Project launch files share ekf.yaml.
 /**/wheel_imu_test_ekf:
   ros__parameters:
     frequency: 30.0

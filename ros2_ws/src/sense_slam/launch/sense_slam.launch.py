@@ -46,6 +46,7 @@ def _launch_rtabmap(context, database_path, localization):
     parameters = {
         "frame_id": "base_link",
         "map_frame_id": "map",
+        # RTAB-Map looks up the main EKF pose in TF at the image timestamp.
         "odom_frame_id": "odom",
         "publish_tf": localizing,
         "subscribe_rgb": True,
@@ -116,6 +117,7 @@ def generate_launch_description():
 
     camera_params = LaunchConfiguration("camera_params_file")
     chassis_port = LaunchConfiguration("port")
+    odom_yaw_source = LaunchConfiguration("odom_yaw_source")
     database_path = LaunchConfiguration("database_path")
     localization = LaunchConfiguration("localization")
     camera_x = LaunchConfiguration("camera_x")
@@ -150,7 +152,11 @@ def generate_launch_description():
     chassis_driver = _include(
         "chassis_driver",
         "chassis_driver.launch.py",
-        {"port": chassis_port, "odom_topic": "/wheel/odom"},
+        {
+            "port": chassis_port,
+            "odom_topic": "/wheel/odom",
+            "odom_yaw_source": odom_yaw_source,
+        },
     )
 
     ekf = Node(
@@ -168,10 +174,7 @@ def generate_launch_description():
         name="wheel_imu_test_ekf",
         namespace="chassis_test",
         output="screen",
-        parameters=[
-            os.path.join(slam_share, "config", "wheel_imu_test.yaml"),
-            {"publish_tf": False},
-        ],
+        parameters=[ekf_config, {"publish_tf": False}],
         remappings=[("odometry/filtered", "imu_odom")],
     )
 
@@ -184,6 +187,12 @@ def generate_launch_description():
                 description=(
                     "Chassis serial port; auto selects a unique serial device"
                 ),
+            ),
+            DeclareLaunchArgument(
+                "odom_yaw_source",
+                default_value="imu",
+                choices=["imu", "wheel"],
+                description="Yaw source for the orange chassis odometry trail.",
             ),
             DeclareLaunchArgument(
                 "camera_params_file",

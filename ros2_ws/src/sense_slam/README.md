@@ -5,11 +5,11 @@
 `sense_slam` 启动相机、底盘、固定坐标变换、robot_localization EKF 和 RTAB-Map。RViz2 单独启动，启动命令见第 4 节。
 
 ```text
-/wheel/odom (vx) + /imu/data_raw (wz) -> EKF -> /odometry/filtered
-RGB-D + /odometry/filtered -> RTAB-Map -> /map
+/wheel/odom_raw (vx) + /imu/data_raw (wz) -> EKF -> /odometry/filtered
+RGB-D + odom-to-base_link TF from EKF -> RTAB-Map -> /map
 ```
 
-正式 EKF 只融合轮速 `vx` 和 IMU 的 Z 轴角速度 `wz`，发布 `/odometry/filtered` 与 `odom -> base_link` TF。默认建图时，RTAB-Map 按融合里程计的位姿放置深度观测，生成二维占据栅格，`map -> odom` 使用恒等静态变换。视觉特征提取、回环和位姿图优化在默认建图时关闭，里程计误差会随行驶累积。
+SLAM 和运动测试共用 [EKF 配置](config/ekf.yaml)，只融合 `/wheel/odom_raw` 的前进速度 `vx` 和已校准的 `/imu/data_raw` Z 轴角速度 `wz`。正式 EKF 发布 `/odometry/filtered` 与 `odom -> base_link` TF。默认建图时，RTAB-Map 通过 EKF 发布的 `odom -> base_link` TF 获取图像时刻的位姿并放置深度观测，生成二维占据栅格，`map -> odom` 使用恒等静态变换。视觉特征提取、回环和位姿图优化在默认建图时关闭，里程计误差会随行驶累积。
 
 显式指定 `localization:=true` 会启用 RTAB-Map 的视觉定位，需要提供包含视觉特征的旧地图数据库。这种模式下，视觉定位结果通过 `map -> odom` 对齐到旧地图，正式 EKF 仍只融合轮速和 IMU。
 
@@ -22,6 +22,8 @@ map -> odom -> base_link
 ```
 
 相机临时默认位姿为 `camera_x/y/roll/pitch/yaw=0`、`camera_z=0.10` 米（10 cm）。安装后请测量外参，并在启动时传入实测值。
+
+两个 RViz 配置都用橙线显示底盘驱动的 `/wheel/odom`。默认用 IMU 积分航向，`odom_yaw_source:=wheel` 可将橙线切换为纯轮式积分。SLAM 的蓝线显示与建图所用 TF 来自同一个 EKF 的 `/odometry/filtered`，运动测试的蓝线显示 `/chassis_test/imu_odom`。SLAM 同时保留后者作为对照话题。
 
 ## 2. 环境构建
 
