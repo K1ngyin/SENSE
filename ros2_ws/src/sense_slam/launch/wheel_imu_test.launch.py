@@ -40,6 +40,10 @@ def generate_launch_description():
             description="Duration of the nominal trajectory's right-turn command in seconds.",
         ),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
+        DeclareLaunchArgument(
+            "odom_yaw_source", default_value="imu", choices=["imu", "wheel"],
+            description="Yaw source for the orange odometry trail.",
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
                 FindPackageShare("chassis_driver"), "launch", "chassis_driver.launch.py",
@@ -47,6 +51,7 @@ def generate_launch_description():
             launch_arguments={
                 "port": LaunchConfiguration("port"),
                 "odom_topic": "/wheel/odom",
+                "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
                 "cmd_vel_topic": "/chassis_test/cmd_vel",
             }.items(),
         ),
@@ -77,6 +82,7 @@ def generate_launch_description():
             package="chassis_driver",
             executable="chassis_motion_test",
             output="screen",
+            remappings=[("/wheel/odom", "/wheel/odom_raw")],
             parameters=[{
                 "timed_trajectory": True,
                 "right_turn_seconds": ParameterValue(

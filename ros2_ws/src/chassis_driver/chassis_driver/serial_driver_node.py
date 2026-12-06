@@ -28,6 +28,21 @@ class ReceivedFrame:
     ros_stamp: object
 
 
+@dataclass
+class PlanarPose:
+    x: float = 0.0
+    y: float = 0.0
+    yaw: float = 0.0
+
+    def integrate(self, vx: float, vy: float, wz: float, dt: float) -> None:
+        delta_yaw = wz * dt
+        midpoint_yaw = self.yaw + delta_yaw * 0.5
+        self.x += (vx * math.cos(midpoint_yaw) - vy * math.sin(midpoint_yaw)) * dt
+        self.y += (vx * math.sin(midpoint_yaw) + vy * math.cos(midpoint_yaw)) * dt
+        yaw = self.yaw + delta_yaw
+        self.yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+
+
 class ChassisDriverNode(Node):
     """Bidirectional ROS 2 bridge for STM32 chassis feedback and velocity commands."""
 
@@ -44,6 +59,7 @@ class ChassisDriverNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
         )
         self._odom_pub = self.create_publisher(Odometry, self._odom_topic, topic_qos)
+        self._raw_odom_pub = self.create_publisher(Odometry, self._odom_topic + "_raw", topic_qos)
         self._imu_pub = self.create_publisher(Imu, self._imu_topic, topic_qos)
         self._battery_pub = self.create_publisher(
             BatteryState, self._battery_topic, topic_qos
@@ -91,9 +107,8 @@ class ChassisDriverNode(Node):
         self._last_rate_sample_count = 0
         self._frame_rate_hz = 0.0
 
-        self._x = 0.0
-        self._y = 0.0
-        self._yaw = 0.0
+        self._raw_pose = PlanarPose()
+        self._imu_pose = PlanarPose()
         self._last_odom_monotonic: Optional[float] = None
 
         self._serial_thread = threading.Thread(
@@ -110,7 +125,7 @@ class ChassisDriverNode(Node):
 
         self.get_logger().info(
             f"Chassis driver started for {self._port} at {self._baudrate} baud; "
-            f"subscribing to {self._cmd_vel_topic}"
+            f"subscribing to {self._cmd_vel_topic}; odometry yaw source: {self._odom_yaw_source}"
         )
 
     def _declare_parameters(self) -> None:
@@ -128,6 +143,7 @@ class ChassisDriverNode(Node):
             "base_frame_id": "base_link",
             "imu_frame_id": "imu_link",
             "odom_topic": "/odom",
+            "odom_yaw_source": "wheel",
             "imu_topic": "/imu/data_raw",
             "battery_topic": "/battery_state",
             "diagnostics_topic": "/diagnostics",
@@ -162,6 +178,9 @@ class ChassisDriverNode(Node):
         self._base_frame_id = str(get("base_frame_id"))
         self._imu_frame_id = str(get("imu_frame_id"))
         self._odom_topic = str(get("odom_topic"))
+        self._odom_yaw_source = str(get("odom_yaw_source"))
+        if self._odom_yaw_source not in ("wheel", "imu"):
+            raise ValueError("parameter 'odom_yaw_source' must be 'wheel' or 'imu'")
         self._imu_topic = str(get("imu_topic"))
         self._battery_topic = str(get("battery_topic"))
         self._diagnostics_topic = str(get("diagnostics_topic"))
@@ -500,52 +519,49 @@ class ChassisDriverNode(Node):
             dt = received.received_monotonic - self._last_odom_monotonic
         self._last_odom_monotonic = received.received_monotonic
 
+        use_imu_yaw = self._odom_yaw_source == "imu"
+        gyro_z = frame.gyro_rad_s[2]
         if dt is not None and 0.0 < dt <= self._max_integration_dt_sec:
-            # The 2026 manual defines feedback Z rotation as counter-clockwise,
-            # matching ROS REP-103.
-            delta_yaw = frame.wz_rad_s * dt
-            midpoint_yaw = self._yaw + delta_yaw * 0.5
-            self._x += (
-                frame.vx_m_s * math.cos(midpoint_yaw)
-                - frame.vy_m_s * math.sin(midpoint_yaw)
-            ) * dt
-            self._y += (
-                frame.vx_m_s * math.sin(midpoint_yaw)
-                + frame.vy_m_s * math.cos(midpoint_yaw)
-            ) * dt
-            self._yaw = math.atan2(
-                math.sin(self._yaw + delta_yaw), math.cos(self._yaw + delta_yaw)
-            )
+            self._raw_pose.integrate(frame.vx_m_s, frame.vy_m_s, frame.wz_rad_s, dt)
+            if use_imu_yaw:
+                self._imu_pose.integrate(frame.vx_m_s, frame.vy_m_s, gyro_z, dt)
         elif dt is not None and dt > self._max_integration_dt_sec:
             with self._state_lock:
                 self._integration_gap_count += 1
 
-        self._publish_odom(frame, stamp)
+        raw_odom = self._make_odom(frame, stamp, self._raw_pose, frame.wz_rad_s,
+                                   self._odom_twist_variance_wz)
+        self._raw_odom_pub.publish(raw_odom)
+        odom = raw_odom
+        if use_imu_yaw:
+            gyro_variance = self._imu_angular_velocity_variance or self._odom_twist_variance_wz
+            odom = self._make_odom(frame, stamp, self._imu_pose, gyro_z, gyro_variance)
+        self._odom_pub.publish(odom)
         self._publish_imu(frame, stamp)
         self._publish_battery(frame, stamp)
 
-    def _publish_odom(self, frame: FeedbackFrame, stamp) -> None:
+    def _make_odom(self, frame: FeedbackFrame, stamp, pose: PlanarPose,
+                   yaw_rate: float, yaw_rate_variance: float) -> Odometry:
         message = Odometry()
         message.header.stamp = stamp
         message.header.frame_id = self._odom_frame_id
         message.child_frame_id = self._base_frame_id
 
-        message.pose.pose.position.x = self._x
-        message.pose.pose.position.y = self._y
-        message.pose.pose.position.z = 0.0
-        message.pose.pose.orientation.z = math.sin(self._yaw * 0.5)
-        message.pose.pose.orientation.w = math.cos(self._yaw * 0.5)
+        message.pose.pose.position.x = pose.x
+        message.pose.pose.position.y = pose.y
+        message.pose.pose.orientation.z = math.sin(pose.yaw * 0.5)
+        message.pose.pose.orientation.w = math.cos(pose.yaw * 0.5)
         message.pose.covariance = self._planar_covariance(
             self._odom_pose_variance_xy, self._odom_pose_variance_yaw
         )
 
         message.twist.twist.linear.x = frame.vx_m_s
         message.twist.twist.linear.y = frame.vy_m_s
-        message.twist.twist.angular.z = frame.wz_rad_s
+        message.twist.twist.angular.z = yaw_rate
         message.twist.covariance = self._planar_covariance(
-            self._odom_twist_variance_xy, self._odom_twist_variance_wz
+            self._odom_twist_variance_xy, yaw_rate_variance
         )
-        self._odom_pub.publish(message)
+        return message
 
     def _publish_imu(self, frame: FeedbackFrame, stamp) -> None:
         message = Imu()

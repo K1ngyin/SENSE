@@ -20,7 +20,7 @@ ros2 launch chassis_driver chassis_driver.launch.py
 ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0
 ```
 
-`odom_topic` 默认是 `/odom`。SLAM 融合启动文件会将它覆盖为 `/wheel/odom`，把底盘反馈保留为 EKF 输入，并由 EKF 单独发布融合里程计及 `odom -> base_link` TF。
+`odom_topic` 默认是 `/odom`，SLAM 启动文件将它设为 `/wheel/odom`。启动文件默认使用 `odom_yaw_source:=imu`，将 STM32 的轮速与同帧、已校准的车体 IMU Z 轴角速度积分为里程计。这样可以减少低速转弯时 STM32 轮速差上报波动造成的航向偏差。加 `odom_yaw_source:=wheel` 可切换到纯轮式积分。纯轮式里程计一直可以通过主话题加 `_raw` 后缀访问。EKF 继续独立融合轮速和 IMU，并发布 `odom -> base_link` TF。
 
 确保运行用户有串口设备访问权限。串口监视脚本运行时应先停止它，避免两个进程争用同一串口。
 
@@ -28,7 +28,8 @@ ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0
 
 | 话题 | 类型 | 内容 |
 |---|---|---|
-| `/odom` | `nav_msgs/msg/Odometry` | STM32 反馈的平面速度及其积分位姿；节点不广播 TF |
+| `/odom` | `nav_msgs/msg/Odometry` | 底盘轮速、选定来源的偏航角速度及其积分位姿 |
+| `/odom_raw` | `nav_msgs/msg/Odometry` | STM32 轮速和轮式偏航角速度的积分，用于对照 |
 | `/imu/data_raw` | `sensor_msgs/msg/Imu` | 三轴加速度与角速度；反馈帧未提供姿态，orientation 标记为不可用 |
 | `/battery_state` | `sensor_msgs/msg/BatteryState` | 电池电压；协议未提供的电量和电流字段标记为未知 |
 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | 串口连接、帧率、校验错误、帧超时、电机标志、命令超时和限幅统计 |
@@ -100,4 +101,4 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rvi
 
 默认 `right_turn_positive:=true` 按已测底盘的转向极性发送指令。如果底盘使用 ROS 标准的负角速度右转，启动时加 `right_turn_positive:=false`。支持原地转向的底盘可加 `turn_in_place:=true`。`turn_only:=true` 保留原有的定时右转和左转诊断。要先验证转向和停车，可加 `turn_probe:=true` 只发一次 1 秒右转，并持续发零速等待停稳确认。
 
-RViz2 固定坐标系为 `odom`，网格间距是 10 cm。橙色箭头是 `/wheel/odom`，表示轮编码器估算的位置和朝向。蓝色箭头和车模是 `/chassis_test/imu_odom`，其前进速度来自轮速计，朝向只由 IMU Z 轴角速度积分。可对照地面标记检查两段直行的长度和转弯前后的航向。可单独关闭一个显示项查看重合的箭头。
+RViz2 固定坐标系为 `odom`，网格间距是 10 cm。橙色箭头是 `/wheel/odom`，默认用轮速和 IMU Z 轴角速度积分，可用 `odom_yaw_source:=wheel` 切回纯轮式轨迹。也可以在 RViz 添加 `/wheel/odom_raw`，同时查看 STM32 的纯轮式反馈。蓝色箭头和车模是 `/chassis_test/imu_odom`，其前进速度来自轮速计，朝向只由 IMU Z 轴角速度积分。可对照地面标记检查两段直行的长度和转弯前后的航向。可单独关闭一个显示项查看重合的箭头。

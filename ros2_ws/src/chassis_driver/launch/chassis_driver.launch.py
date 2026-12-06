@@ -23,7 +23,13 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "odom_topic",
                 default_value="/odom",
-                description="Wheel odometry topic (use /wheel/odom with sense_slam)",
+                description="Odometry topic. The wheel-only reference is published with the _raw suffix.",
+            ),
+            DeclareLaunchArgument(
+                "odom_yaw_source",
+                default_value="imu",
+                choices=["imu", "wheel"],
+                description="Yaw source for odometry: calibrated chassis IMU or STM32 wheel feedback.",
             ),
             DeclareLaunchArgument(
                 "cmd_vel_topic",
@@ -40,6 +46,7 @@ def generate_launch_description():
                     {
                         "port": LaunchConfiguration("port"),
                         "odom_topic": LaunchConfiguration("odom_topic"),
+                        "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
                         "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
                     },
                 ],

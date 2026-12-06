@@ -24,7 +24,7 @@ Visualization Manager:
         Value: /robot_description
       Visual Enabled: true
     - Class: rviz_default_plugins/Odometry
-      Name: Wheel odometry (orange)
+      Name: Chassis odometry (orange)
       Enabled: true
       Topic:
         Reliability Policy: Best Effort
