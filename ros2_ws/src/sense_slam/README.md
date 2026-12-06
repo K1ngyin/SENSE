@@ -99,10 +99,96 @@ ros2 bag info "$bag_dir"
 du -sh "$bag_dir"
 ```
 
-如需检查回放，先停止终端 A 的实车启动，再在终端 B 执行以下命令。使用录包时间的节点应设置 `use_sim_time:=true`。
+## 7. 回放 rosbag
+
+`ros2 bag play "$bag_dir" --clock` 按录制时序重新发布包中的话题，并用 `/clock` 提供回放时间。RViz 和参与回放的算法节点通过 `use_sim_time:=true` 跟随这个时间。命令独占一行时，末尾的 `--clock` 后面直接回车。
+
+先停止第 3 节启动的实车节点，避免它们和播放器同时发布图像、里程计或 TF。在终端 A 设置 `bag_dir` 为录包目录。以下使用已录制的基线包作为例子。
 
 ```bash
-ros2 bag play "$bag_dir" --clock
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+ros2 bag info "$bag_dir"
+ros2 bag play "$bag_dir" --clock --start-paused
 ```
 
-`/odometry/filtered`、`/tf` 和 `/wheel/odom` 用于保留当前融合轨迹和底盘对照轨迹。后续重新运行 EKF 或建图做对比时，使用 `ros2 bag play --topics` 选择原始传感器话题和 `/tf_static`，由实验中的节点重新发布动态 TF 和融合里程计。
+在终端 B 启动 RViz，再回到终端 A 按空格开始回放。再次按空格可以暂停。
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
+  --ros-args -p use_sim_time:=true
+```
+
+在 RViz 中可以看到录制时的 RGB-D 图像、橙色的 `/wheel/odom` 轨迹和蓝色的 `/odometry/filtered` 轨迹。录包中的 `/tf_static` 包含相机安装外参和 `map → odom`，`/tf` 提供随时间变化的 `odom → base_link`。第 6 节的录包列表不含 `/map`，重建地图请继续用第 8 节。
+
+如果图像没有显示，先确认终端 A 已从 `--start-paused` 恢复播放。终端出现 `RELIABILITY_QOS_POLICY` 时，在 RViz 左侧 `Displays` 中展开 `RGB Image` 和 `Depth Image` 的 `Topic`，确认 `Reliability Policy` 为 `Best Effort`。本项目的 RViz 配置已为两路图像设置该值；使用其他配置或新建 Image 显示项时，请检查这一项。
+
+## 8. 用 rosbag 重建地图
+
+保持第 7 节的播放器处于暂停状态，在终端 C 单独启动 RTAB-Map。如果已经播过，先从头启动播放器，并使用 `--start-paused`。RTAB-Map 使用包里的 RGB-D 和当时的 `odom → base_link` TF，按当前默认建图参数重新生成 `/map`。每次运行使用一个新的数据库文件。
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+(
+replay_params="$(mktemp --suffix=.yaml)" || exit 1
+trap 'rm -f -- "$replay_params"' EXIT
+replay_db="/home/ucas/project/SENSE/rosbag/replay_$(date +%Y%m%d_%H%M%S).db"
+cat > "$replay_params" <<'YAML'
+/rtabmap:
+  ros__parameters:
+    use_sim_time: true
+    frame_id: base_link
+    map_frame_id: map
+    odom_frame_id: odom
+    publish_tf: false
+    subscribe_rgb: true
+    subscribe_depth: true
+    subscribe_rgbd: false
+    subscribe_odom: true
+    approx_sync: true
+    approx_sync_max_interval: 0.02
+    sync_queue_size: 30
+    qos: 2
+    qos_camera_info: 2
+    wait_for_transform: 0.2
+    Mem/IncrementalMemory: 'true'
+    Mem/InitWMWithAllNodes: 'true'
+    Grid/Sensor: '1'
+    Grid/3D: 'false'
+    Grid/CellSize: '0.05'
+    Grid/RangeMax: '4.0'
+    Rtabmap/DetectionRate: '1.0'
+    Kp/MaxFeatures: '-1'
+    RGBD/NeighborLinkRefining: 'false'
+    RGBD/ProximityBySpace: 'false'
+    RGBD/ProximityByTime: 'false'
+    Optimizer/Iterations: '0'
+YAML
+
+ros2 run rtabmap_slam rtabmap --ros-args \
+  --params-file "$replay_params" \
+  -p database_path:="$replay_db" \
+  -r rgb/image:=/camera/color/image_raw \
+  -r depth/image:=/camera/depth/image_raw \
+  -r rgb/camera_info:=/camera/color/camera_info \
+  -r odom:=/odometry/filtered
+)
+```
+
+等 RTAB-Map 启动后，在终端 A 按空格播放，在 RViz 查看 `/map`。播放结束后在终端 C 按 `Ctrl+C`，让 RTAB-Map 正常关闭并保存数据库。有效建图帧取决于彩色图、深度图、相机内参和 TF 能否在图像时刻对齐。示例包录到 788 帧彩色图和 1,142 帧深度图，两个计数仅表示各自收到的消息数。
+
+以后对比视觉里程计时，用同一个包回放原始 RGB-D、`/wheel/odom_raw`、`/imu/data_raw` 和所需静态 TF，由实验节点重新发布融合里程计和动态 TF。下面的命令用于实验节点沿用包中的静态 TF 时，执行前先停止全话题回放。若实验节点自己发布静态 TF，去掉末尾的 `/tf_static`，由实验配置提供相机外参。
+
+```bash
+ros2 bag play "$bag_dir" --clock --start-paused --topics \
+  /camera/color/image_raw /camera/color/camera_info \
+  /camera/depth/image_raw /camera/depth/camera_info \
+  /wheel/odom_raw /imu/data_raw /tf_static
+```
