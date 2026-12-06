@@ -2,6 +2,8 @@ ssh ucas@100.84.21.48
 密码：123456
 /home/ucas/project/SENSE
 
+tmux new -s pi
+
 ## 远程仓库输入这个命令
 git init
 git config receive.denyCurrentBranch updateInstead

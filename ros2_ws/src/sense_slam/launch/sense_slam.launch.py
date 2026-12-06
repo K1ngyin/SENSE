@@ -10,19 +10,20 @@ from launch.actions import (
     OpaqueFunction,
     SetEnvironmentVariable,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetParameter
 
 
-def _include(package, launch_file, launch_arguments=None):
+def _include(package, launch_file, launch_arguments=None, *, condition=None):
     path = os.path.join(
         get_package_share_directory(package), "launch", launch_file
     )
     return IncludeLaunchDescription(
         PythonLaunchDescriptionSource(path),
         launch_arguments=(launch_arguments or {}).items(),
+        condition=condition,
     )
 
 
@@ -41,7 +42,48 @@ def _find_project_root(package_share):
     return Path.home() / "project" / "SENSE"
 
 
-def _launch_rtabmap(context, database_path, localization):
+def _launch_odometry(context, ekf_config, visual_config, visual_odometry):
+    enabled = IfCondition(visual_odometry).evaluate(context)
+    nodes = [
+        Node(
+            package="robot_localization",
+            executable="ekf_node",
+            name="ekf_filter_node",
+            output="screen",
+            parameters=[ekf_config, visual_config] if enabled else [ekf_config],
+            remappings=[("odometry/filtered", "/odometry/filtered")],
+        )
+    ]
+    if enabled:
+        nodes.extend(
+            [
+                Node(
+                    package="rtabmap_odom",
+                    executable="rgbd_odometry",
+                    name="rgbd_odometry",
+                    output="screen",
+                    parameters=[visual_config],
+                    remappings=[
+                        ("rgb/image", "/camera/color/image_raw"),
+                        ("depth/image", "/camera/depth/image_raw"),
+                        ("rgb/camera_info", "/camera/color/camera_info"),
+                        ("odom", "/visual/odom"),
+                        ("odom_info", "/rgbd_odometry/odom_info"),
+                    ],
+                ),
+                Node(
+                    package="sense_slam",
+                    executable="visual_odom_gate",
+                    name="visual_odom_gate",
+                    output="screen",
+                    parameters=[visual_config],
+                ),
+            ]
+        )
+    return nodes
+
+
+def _launch_rtabmap(context, database_path, localization, replay):
     localizing = IfCondition(localization).evaluate(context)
     parameters = {
         "frame_id": "base_link",
@@ -91,7 +133,7 @@ def _launch_rtabmap(context, database_path, localization):
             ("odom", "/odometry/filtered"),
         ],
     )
-    if localizing:
+    if localizing or IfCondition(replay).evaluate(context):
         return [rtabmap]
 
     map_to_odom = Node(
@@ -114,6 +156,11 @@ def generate_launch_description():
     logs_dir.mkdir(parents=True, exist_ok=True)
     default_database_path = run_dir / f"sense_slam_{timestamp}.db"
     ekf_config = os.path.join(slam_share, "config", "ekf.yaml")
+
+    visual_config = os.path.join(slam_share, "config", "visual_odometry.yaml")
+    visual_odometry = LaunchConfiguration("visual_odometry")
+    replay = LaunchConfiguration("replay")
+    live_only = UnlessCondition(replay)
 
     camera_params = LaunchConfiguration("camera_params_file")
     chassis_port = LaunchConfiguration("port")
@@ -139,6 +186,7 @@ def generate_launch_description():
             "camera_yaw": camera_yaw,
             "use_rviz": "false",
         },
+        condition=live_only,
     )
     camera_driver = _include(
         "astra_camera_driver",
@@ -148,6 +196,7 @@ def generate_launch_description():
             "use_rviz": "false",
             "publish_robot_description": "false",
         },
+        condition=live_only,
     )
     chassis_driver = _include(
         "chassis_driver",
@@ -157,15 +206,7 @@ def generate_launch_description():
             "odom_topic": "/wheel/odom",
             "odom_yaw_source": odom_yaw_source,
         },
-    )
-
-    ekf = Node(
-        package="robot_localization",
-        executable="ekf_node",
-        name="ekf_filter_node",
-        output="screen",
-        parameters=[ekf_config],
-        remappings=[("odometry/filtered", "/odometry/filtered")],
+        condition=live_only,
     )
 
     imu_trail_ekf = Node(
@@ -224,11 +265,26 @@ def generate_launch_description():
             DeclareLaunchArgument("camera_roll", default_value="0.0"),
             DeclareLaunchArgument("camera_pitch", default_value="0.0"),
             DeclareLaunchArgument("camera_yaw", default_value="0.0"),
+            DeclareLaunchArgument(
+                "visual_odometry",
+                default_value="false",
+                description="Fuse quality-gated RGB-D odometry velocities in the SLAM EKF",
+            ),
+            DeclareLaunchArgument(
+                "replay",
+                default_value="false",
+                description="Use bag time and recorded static TF instead of live drivers",
+            ),
+            SetParameter(name="use_sim_time", value=True, condition=IfCondition(replay)),
             robot_description,
             camera_driver,
             chassis_driver,
-            ekf,
+            OpaqueFunction(
+                function=_launch_odometry, args=[ekf_config, visual_config, visual_odometry]
+            ),
             imu_trail_ekf,
-            OpaqueFunction(function=_launch_rtabmap, args=[database_path, localization]),
+            OpaqueFunction(
+                function=_launch_rtabmap, args=[database_path, localization, replay]
+            ),
         ]
     )

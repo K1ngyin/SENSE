@@ -9,7 +9,7 @@
 RGB-D + odom-to-base_link TF from EKF -> RTAB-Map -> /map
 ```
 
-SLAM 和运动测试共用 [EKF 配置](config/ekf.yaml)，只融合 `/wheel/odom_raw` 的前进速度 `vx` 和已校准的 `/imu/data_raw` Z 轴角速度 `wz`。正式 EKF 发布 `/odometry/filtered` 与 `odom -> base_link` TF。默认建图时，RTAB-Map 通过 EKF 发布的 `odom -> base_link` TF 获取图像时刻的位姿并放置深度观测，生成二维占据栅格，`map -> odom` 使用恒等静态变换。视觉特征提取、回环和位姿图优化在默认建图时关闭，里程计误差会随行驶累积。
+SLAM 和运动测试共用 [EKF 配置](config/ekf.yaml)，只融合 `/wheel/odom_raw` 的前进速度 `vx` 和已校准的 `/imu/data_raw` Z 轴角速度 `wz`。正式 EKF 发布 `/odometry/filtered` 与 `odom -> base_link` TF。视觉里程计默认关闭，可按第 9 节启用。默认建图时，RTAB-Map 通过 EKF 发布的 `odom -> base_link` TF 获取图像时刻的位姿并放置深度观测，生成二维占据栅格，`map -> odom` 使用恒等静态变换。视觉特征提取、回环和位姿图优化在默认建图时关闭，里程计误差会随行驶累积。
 
 显式指定 `localization:=true` 会启用 RTAB-Map 的视觉定位，需要提供包含视觉特征的旧地图数据库。这种模式下，视觉定位结果通过 `map -> odom` 对齐到旧地图，正式 EKF 仍只融合轮速和 IMU。
 
@@ -71,7 +71,16 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
 
 ## 6. 录制 SLAM 基线 rosbag
 
-在小车的终端 A 按第 3 节启动 `sense_slam`，并使用实车的相机安装外参。等 RGB-D、轮速、IMU 和 EKF 开始发布后，在终端 B 执行下面的命令。每次录制会在 `/home/ucas/project/SENSE/rosbag` 下创建一个带时间戳的子目录。
+#### 终端 1
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+ros2 launch sense_slam sense_slam.launch.py visual_odometry:=false
+```
+
+#### 终端 2
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -90,9 +99,7 @@ ros2 bag record -o "$bag_dir" \
   /tf_static /tf /odometry/filtered /wheel/odom
 ```
 
-看到录包器已订阅这些话题后再动车。起步前静止几秒，走一段有直线和转弯的路线，最后回到地面标记的起点并尽量对准原朝向。停车后再录几秒，在终端 B 按 `Ctrl+C` 正常结束录制。建议先录约 10 秒确认写盘和话题正常。默认 640×480 双路图像在 30 Hz 满帧时，原始图像数据约 2.8 GB/分钟。
-
-在终端 B 检查录包时长、体积和各话题的 `Count`。两路图像、两路 `CameraInfo`、原始轮速 `/wheel/odom_raw`、IMU 和基线里程计都应有消息，并确认 `/tf_static` 和 `/tf` 已录到。换终端后，将 `$bag_dir` 换成上面打印的完整目录。
+#### 终端 2 校验
 
 ```bash
 ros2 bag info "$bag_dir"
@@ -101,20 +108,7 @@ du -sh "$bag_dir"
 
 ## 7. 回放 rosbag
 
-`ros2 bag play "$bag_dir" --clock` 按录制时序重新发布包中的话题，并用 `/clock` 提供回放时间。RViz 和参与回放的算法节点通过 `use_sim_time:=true` 跟随这个时间。命令独占一行时，末尾的 `--clock` 后面直接回车。
-
-先停止第 3 节启动的实车节点，避免它们和播放器同时发布图像、里程计或 TF。在终端 A 设置 `bag_dir` 为录包目录。以下使用已录制的基线包作为例子。
-
-```bash
-source /opt/ros/humble/setup.bash
-source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
-
-bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
-ros2 bag info "$bag_dir"
-ros2 bag play "$bag_dir" --clock --start-paused
-```
-
-在终端 B 启动 RViz，再回到终端 A 按空格开始回放。再次按空格可以暂停。
+#### 终端 1
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -124,13 +118,20 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
   --ros-args -p use_sim_time:=true
 ```
 
-在 RViz 中可以看到录制时的 RGB-D 图像、橙色的 `/wheel/odom` 轨迹和蓝色的 `/odometry/filtered` 轨迹。录包中的 `/tf_static` 包含相机安装外参和 `map → odom`，`/tf` 提供随时间变化的 `odom → base_link`。第 6 节的录包列表不含 `/map`，重建地图请继续用第 8 节。
+#### 终端 2
 
-如果图像没有显示，先确认终端 A 已从 `--start-paused` 恢复播放。终端出现 `RELIABILITY_QOS_POLICY` 时，在 RViz 左侧 `Displays` 中展开 `RGB Image` 和 `Depth Image` 的 `Topic`，确认 `Reliability Policy` 为 `Best Effort`。本项目的 RViz 配置已为两路图像设置该值；使用其他配置或新建 Image 显示项时，请检查这一项。
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+ros2 bag info "$bag_dir"
+ros2 bag play "$bag_dir" --clock --delay 3
+```
 
 ## 8. 用 rosbag 重建地图
 
-保持第 7 节的播放器处于暂停状态，在终端 C 单独启动 RTAB-Map。如果已经播过，先从头启动播放器，并使用 `--start-paused`。RTAB-Map 使用包里的 RGB-D 和当时的 `odom → base_link` TF，按当前默认建图参数重新生成 `/map`。每次运行使用一个新的数据库文件。
+#### 终端 1
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -182,12 +183,63 @@ ros2 run rtabmap_slam rtabmap --ros-args \
 )
 ```
 
-等 RTAB-Map 启动后，在终端 A 按空格播放，在 RViz 查看 `/map`。播放结束后在终端 C 按 `Ctrl+C`，让 RTAB-Map 正常关闭并保存数据库。有效建图帧取决于彩色图、深度图、相机内参和 TF 能否在图像时刻对齐。示例包录到 788 帧彩色图和 1,142 帧深度图，两个计数仅表示各自收到的消息数。
-
-以后对比视觉里程计时，用同一个包回放原始 RGB-D、`/wheel/odom_raw`、`/imu/data_raw` 和所需静态 TF，由实验节点重新发布融合里程计和动态 TF。下面的命令用于实验节点沿用包中的静态 TF 时，执行前先停止全话题回放。若实验节点自己发布静态 TF，去掉末尾的 `/tf_static`，由实验配置提供相机外参。
+#### 终端 2
 
 ```bash
-ros2 bag play "$bag_dir" --clock --start-paused --topics \
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
+  --ros-args -p use_sim_time:=true
+```
+
+#### 终端 3
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+ros2 bag play "$bag_dir" --clock --delay 3
+```
+
+## 9. 启用视觉里程计
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+ros2 launch sense_slam sense_slam.launch.py visual_odometry:=true
+```
+
+### 9.1 启用视觉里程计回放 rosbag
+
+#### 终端 1
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+ros2 launch sense_slam sense_slam.launch.py replay:=true visual_odometry:=true
+```
+
+#### 终端 2
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
+  --ros-args -p use_sim_time:=true
+```
+
+#### 终端 3
+
+```bash
+source /opt/ros/humble/setup.bash
+source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
+
+bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+ros2 bag play "$bag_dir" --clock --delay 3 --topics \
   /camera/color/image_raw /camera/color/camera_info \
   /camera/depth/image_raw /camera/depth/camera_info \
   /wheel/odom_raw /imu/data_raw /tf_static
