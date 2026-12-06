@@ -2,23 +2,16 @@
 
 ## 1. 节点介绍
 
-`sense_slam` 启动相机、底盘、固定坐标变换、robot_localization EKF、RTAB-Map RGB-D 视觉里程计和 RTAB-Map 建图/定位节点。RViz2 单独启动，启动命令见第 4 节。
-
-数据流如下：
+`sense_slam` 启动相机、底盘、固定坐标变换、robot_localization EKF 和 RTAB-Map。RViz2 单独启动，启动命令见第 4 节。
 
 ```text
-/camera/color/image_raw ─┐
-/camera/depth/image_raw ──┼─> rgbd_odometry ─> /visual/odom ─> quality gate ─┐
-/camera/color/camera_info┘                                                   │
-/wheel/odom ─────────────────────────────────────────────────────────────────┼─> EKF ─> /odometry/filtered
-/imu/data_raw (角速度 Z) ────────────────────────────────────────────────────┘                  │
-                                                                                v
-RGB-D + /odometry/filtered ───────────────────────────────────────────────> RTAB-Map
-                                                                                │
-                                                           地图话题 + map -> odom TF
+/wheel/odom (vx) + /imu/data_raw (wz) -> EKF -> /odometry/filtered
+RGB-D + /odometry/filtered -> RTAB-Map -> /map
 ```
 
-EKF 配置在 `config/ekf.yaml`：轮速计只提供前向速度，质量门控节点只在 RTAB-Map 报告未丢失、内点不少于 20 且平面位姿协方差有效时，才将 `/visual/odom` 转发为 `/visual/odom_valid`。EKF 使用该话题的平面位置与航向，并使用 IMU 的 Z 轴角速度。跟踪失效或内点不足时，视觉测量会被丢弃，EKF 暂时依靠轮速计和 IMU 预测。EKF 发布融合里程计 `/odometry/filtered` 和 `odom -> base_link` TF；RTAB-Map 使用 RGB-D 与融合里程计建图，并发布 `map -> odom` TF。IMU 不直接作为 RTAB-Map 的传感器输入。
+正式 EKF 只融合轮速 `vx` 和 IMU 的 Z 轴角速度 `wz`，发布 `/odometry/filtered` 与 `odom -> base_link` TF。默认建图时，RTAB-Map 按融合里程计的位姿放置深度观测，生成二维占据栅格，`map -> odom` 使用恒等静态变换。视觉特征提取、回环和位姿图优化在默认建图时关闭，里程计误差会随行驶累积。
+
+显式指定 `localization:=true` 会启用 RTAB-Map 的视觉定位，需要提供包含视觉特征的旧地图数据库。这种模式下，视觉定位结果通过 `map -> odom` 对齐到旧地图，正式 EKF 仍只融合轮速和 IMU。
 
 固定坐标系由 `robot_state_publisher` 发布：
 

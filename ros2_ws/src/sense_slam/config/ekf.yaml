@@ -26,21 +26,6 @@ ekf_filter_node:
     odom0_differential: false
     odom0_relative: false
 
-    # RGB-D visual odometry contributes its planar pose estimate.
-    # Only the quality-gated visual odometry is fused. The gate drops messages
-    # when RTAB-Map reports tracking loss, insufficient inliers, or invalid
-    # covariance for the configured planar pose variables.
-    odom1: /visual/odom_valid
-    odom1_config: [true,  true,  false,
-                   false, false, true,
-                   false, false, false,
-                   false, false, false,
-                   false, false, false]
-    odom1_queue_size: 10
-    odom1_nodelay: false
-    odom1_differential: false
-    odom1_relative: false
-
     # A planar robot uses the gyro Z rate for heading. The raw accelerometer
     # is not fused until its bias, covariance and gravity handling are measured.
     imu0: /imu/data_raw

@@ -7,12 +7,13 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
+    OpaqueFunction,
     SetEnvironmentVariable,
 )
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _include(package, launch_file, launch_arguments=None):
@@ -38,6 +39,67 @@ def _find_project_root(package_share):
     # Fallback for the standard deployment path when the package was installed
     # outside the project workspace.
     return Path.home() / "project" / "SENSE"
+
+
+def _launch_rtabmap(context, database_path, localization):
+    localizing = IfCondition(localization).evaluate(context)
+    parameters = {
+        "frame_id": "base_link",
+        "map_frame_id": "map",
+        "odom_frame_id": "odom",
+        "publish_tf": localizing,
+        "subscribe_rgb": True,
+        "subscribe_depth": True,
+        "subscribe_rgbd": False,
+        "subscribe_odom": True,
+        "approx_sync": True,
+        "approx_sync_max_interval": 0.02,
+        "sync_queue_size": 30,
+        "qos": 2,
+        "qos_camera_info": 2,
+        "wait_for_transform": 0.2,
+        "database_path": database_path,
+        "Mem/IncrementalMemory": "false" if localizing else "true",
+        "Mem/InitWMWithAllNodes": "true",
+        "Grid/Sensor": "1",
+        "Grid/3D": "false",
+        "Grid/CellSize": "0.05",
+        "Grid/RangeMax": "4.0",
+        "Rtabmap/DetectionRate": "1.0",
+    }
+    if not localizing:
+        # Place depth observations using odometry poses during mapping.
+        parameters.update({
+            "Kp/MaxFeatures": "-1",
+            "RGBD/NeighborLinkRefining": "false",
+            "RGBD/ProximityBySpace": "false",
+            "RGBD/ProximityByTime": "false",
+            "Optimizer/Iterations": "0",
+        })
+
+    rtabmap = Node(
+        package="rtabmap_slam",
+        executable="rtabmap",
+        name="rtabmap",
+        output="screen",
+        parameters=[parameters],
+        remappings=[
+            ("rgb/image", "/camera/color/image_raw"),
+            ("depth/image", "/camera/depth/image_raw"),
+            ("rgb/camera_info", "/camera/color/camera_info"),
+            ("odom", "/odometry/filtered"),
+        ],
+    )
+    if localizing:
+        return [rtabmap]
+
+    map_to_odom = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="map_to_odom",
+        arguments=["--frame-id", "map", "--child-frame-id", "odom"],
+    )
+    return [map_to_odom, rtabmap]
 
 
 def generate_launch_description():
@@ -113,100 +175,6 @@ def generate_launch_description():
         remappings=[("odometry/filtered", "imu_odom")],
     )
 
-    visual_odometry = Node(
-        package="rtabmap_odom",
-        executable="rgbd_odometry",
-        name="rgbd_odometry",
-        output="screen",
-        parameters=[
-            {
-                "frame_id": "base_link",
-                "odom_frame_id": "odom",
-                "publish_tf": False,
-                "subscribe_rgb": True,
-                "subscribe_depth": True,
-                "subscribe_rgbd": False,
-                "approx_sync": True,
-                "approx_sync_max_interval": 0.02,
-                "sync_queue_size": 30,
-                "qos": 2,
-                "qos_camera_info": 2,
-                "wait_for_transform": 0.2,
-                "publish_null_when_lost": False,
-                "Odom/Strategy": "0",
-                "Odom/GuessMotion": "true",
-            }
-        ],
-        remappings=[
-            ("rgb/image", "/camera/color/image_raw"),
-            ("depth/image", "/camera/depth/image_raw"),
-            ("rgb/camera_info", "/camera/color/camera_info"),
-            ("odom", "/visual/odom"),
-            ("odom_info", "/rgbd_odometry/odom_info"),
-        ],
-    )
-
-    visual_odom_gate = Node(
-        package="sense_slam",
-        executable="visual_odom_gate",
-        name="visual_odom_gate",
-        output="screen",
-        parameters=[
-            {
-                "odom_topic": "/visual/odom",
-                "odom_info_topic": "/rgbd_odometry/odom_info",
-                "output_topic": "/visual/odom_valid",
-                "min_inliers": 20,
-            }
-        ],
-    )
-
-    rtabmap = Node(
-        package="rtabmap_slam",
-        executable="rtabmap",
-        name="rtabmap",
-        output="screen",
-        parameters=[
-            {
-                "frame_id": "base_link",
-                "map_frame_id": "map",
-                "odom_frame_id": "odom",
-                "publish_tf": True,
-                "subscribe_rgb": True,
-                "subscribe_depth": True,
-                "subscribe_rgbd": False,
-                "subscribe_odom": True,
-                "approx_sync": True,
-                "approx_sync_max_interval": 0.02,
-                "sync_queue_size": 30,
-                "qos": 2,
-                "qos_camera_info": 2,
-                "wait_for_transform": 0.2,
-                "database_path": database_path,
-                "Mem/IncrementalMemory": ParameterValue(
-                    PythonExpression([
-                        "'false' if '", localization, "' == 'true' else 'true'"
-                    ]),
-                    value_type=str,
-                ),
-                "Mem/InitWMWithAllNodes": ParameterValue(
-                    "true", value_type=str
-                ),
-                "Grid/Sensor": "true",
-                "Grid/3D": "false",
-                "Grid/CellSize": "0.05",
-                "Grid/RangeMax": "4.0",
-                "Rtabmap/DetectionRate": "1.0",
-            }
-        ],
-        remappings=[
-            ("rgb/image", "/camera/color/image_raw"),
-            ("depth/image", "/camera/depth/image_raw"),
-            ("rgb/camera_info", "/camera/color/camera_info"),
-            ("odom", "/odometry/filtered"),
-        ],
-    )
-
     return LaunchDescription(
         [
             SetEnvironmentVariable("ROS_LOG_DIR", str(logs_dir)),
@@ -238,7 +206,7 @@ def generate_launch_description():
                 "localization",
                 default_value="false",
                 description=(
-                    "Use the existing RTAB-Map database for localization instead of mapping"
+                    "Use visual localization against an existing RTAB-Map database"
                 ),
             ),
             DeclareLaunchArgument("camera_x", default_value="0.0"),
@@ -252,8 +220,6 @@ def generate_launch_description():
             chassis_driver,
             ekf,
             imu_trail_ekf,
-            visual_odometry,
-            visual_odom_gate,
-            rtabmap,
+            OpaqueFunction(function=_launch_rtabmap, args=[database_path, localization]),
         ]
     )
