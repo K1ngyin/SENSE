@@ -267,7 +267,7 @@ def generate_launch_description():
             DeclareLaunchArgument("camera_yaw", default_value="0.0"),
             DeclareLaunchArgument(
                 "visual_odometry",
-                default_value="false",
+                default_value="true",
                 description="Fuse quality-gated RGB-D odometry velocities in the SLAM EKF",
             ),
             DeclareLaunchArgument(
