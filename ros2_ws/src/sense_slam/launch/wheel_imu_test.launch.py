@@ -13,10 +13,15 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
-            "move", default_value="false", description="Execute the right-turn loop once."
+            "move", default_value="false",
+            description="Drive 1 m, follow a 90-degree right arc, then drive 1 m and stop.",
         ),
         DeclareLaunchArgument(
             "turn_only", default_value="false", description="Test turns only, starting with right."
+        ),
+        DeclareLaunchArgument(
+            "turn_probe", default_value="false",
+            description="Send one second of right-turn motion and verify the stop.",
         ),
         DeclareLaunchArgument(
             "turn_in_place", default_value="false",
@@ -24,11 +29,11 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "right_turn_positive", default_value="true",
-            description="Send a positive angular command for clockwise turns in the loop test.",
+            description="Send a positive angular command for the right turn of the trajectory.",
         ),
         DeclareLaunchArgument(
             "first_straight_m", default_value="1.0",
-            description="Length in meters of the first straight in the Ackermann loop.",
+            description="Length in meters of the straight before the right turn.",
         ),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
         IncludeLaunchDescription(
@@ -70,6 +75,7 @@ def generate_launch_description():
             output="screen",
             parameters=[{
                 "turn_only": ParameterValue(LaunchConfiguration("turn_only"), value_type=bool),
+                "turn_probe": ParameterValue(LaunchConfiguration("turn_probe"), value_type=bool),
                 "right_turn_positive": ParameterValue(
                     LaunchConfiguration("right_turn_positive"), value_type=bool
                 ),

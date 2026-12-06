@@ -96,8 +96,8 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true
 rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
 ```
 
-默认按阿克曼底盘执行。收齐反馈后等待 8 秒，以 `0.10 m/s` 前进并完成三次约 90° 的右转。第一段直行默认 1 m，可用 `first_straight_m` 调整。程序用前两次转弯的实测半径确定第三次转弯的起点，随后根据里程计驶回起点，在估计距离 5 cm 以内停车。轨迹范围取决于实际转弯半径。转向反了、反馈中断、里程计长时间没有进展或动作超时都会停车。终端会打印估计转弯半径和停车偏差，可用地面标记核对。
+默认按 AKM（阿克曼）底盘执行。收齐反馈后等待 8 秒，以 `0.10 m/s` 直行 1 m，沿连续圆弧向右转至航向变化约 90°，再沿转弯后的方向直行 1 m 并停车。转弯保持 `0.10 m/s` 的前进速度，实际半径取决于底盘的转向响应。两段直行分别用各自起点的里程计位移计程，第一段可用 `first_straight_m` 调整。每段结束时发送零速，并通过轮速和 IMU 确认停稳。若无法确认停稳或反馈中断，测试持续发送零速，直到关闭测试。终端会打印直行位移和估计转弯半径。
 
-默认 `right_turn_positive:=true` 按已测底盘的转向极性发送指令。如果底盘使用 ROS 标准的负角速度右转，启动时加 `right_turn_positive:=false`。支持原地转向的底盘可加 `turn_in_place:=true`。`turn_only:=true` 保留原有的定时右转和左转诊断。
+默认 `right_turn_positive:=true` 按已测底盘的转向极性发送指令。如果底盘使用 ROS 标准的负角速度右转，启动时加 `right_turn_positive:=false`。支持原地转向的底盘可加 `turn_in_place:=true`。`turn_only:=true` 保留原有的定时右转和左转诊断。要先验证转向和停车，可加 `turn_probe:=true` 只发一次 1 秒右转，并持续发零速等待停稳确认。
 
-RViz2 固定坐标系为 `odom`，网格间距是 10 cm。橙色箭头是 `/wheel/odom`，表示轮编码器估算的位置和朝向。蓝色箭头和车模是 `/chassis_test/imu_odom`，其前进速度来自轮速计，朝向只由 IMU Z 轴角速度积分。观察三次右转时箭头是否与实车一致，再对照地面标记检查返程位置。可单独关闭一个显示项查看重合的箭头。
+RViz2 固定坐标系为 `odom`，网格间距是 10 cm。橙色箭头是 `/wheel/odom`，表示轮编码器估算的位置和朝向。蓝色箭头和车模是 `/chassis_test/imu_odom`，其前进速度来自轮速计，朝向只由 IMU Z 轴角速度积分。可对照地面标记检查两段直行的长度和转弯前后的航向。可单独关闭一个显示项查看重合的箭头。

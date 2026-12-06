@@ -284,6 +284,7 @@ class ChassisDriverNode(Node):
     def _serial_worker(self) -> None:
         last_reported_error = None
         command_period = 1.0 / self._cmd_publish_rate_hz
+        last_command_was_nonzero = False
         while not self._stop_event.is_set():
             port = None
             parser = FrameParser()
@@ -340,10 +341,11 @@ class ChassisDriverNode(Node):
                             raise serial.SerialTimeoutException(
                                 f"short command write: {written}/{len(command)} bytes"
                             )
+                        nonzero_command = any(command[3:9])
                         first_nonzero_command = False
                         with self._state_lock:
                             self._cmd_tx_count += 1
-                            if any(command[3:9]):
+                            if nonzero_command:
                                 first_nonzero_command = self._cmd_nonzero_tx_count == 0
                                 self._cmd_nonzero_tx_count += 1
                                 self._cmd_last_nonzero_frame = command
@@ -354,6 +356,9 @@ class ChassisDriverNode(Node):
                             self.get_logger().info(
                                 f"First nonzero command written to {port_path}: {command.hex(' ')}"
                             )
+                        if last_command_was_nonzero and not nonzero_command:
+                            self.get_logger().info(f"Zero-velocity frame written to {port_path}: {command.hex(' ')}")
+                        last_command_was_nonzero = nonzero_command
                         next_command_time = now + command_period
 
             except (serial.SerialException, OSError) as error:
@@ -369,10 +374,13 @@ class ChassisDriverNode(Node):
             finally:
                 if port is not None:
                     try:
-                        # Best-effort stop on orderly shutdown or serial error.
-                        port.write(encode_command_frame(0.0, 0.0, 0.0))
-                    except (serial.SerialException, OSError):
-                        pass
+                        # Retry the stop on orderly shutdown while the serial port is still open.
+                        if self._stop_event.is_set():
+                            self._write_shutdown_stop(port)
+                        else:
+                            port.write(encode_command_frame(0.0, 0.0, 0.0))
+                    except (serial.SerialException, OSError) as error:
+                        self.get_logger().warning(f"Could not write the stop frame before closing serial: {error}")
                     try:
                         port.close()
                     except (serial.SerialException, OSError):
@@ -381,6 +389,23 @@ class ChassisDriverNode(Node):
                     self._connected = False
 
             self._stop_event.wait(self._reconnect_interval_sec)
+
+    @staticmethod
+    def _write_shutdown_stop(port) -> None:
+        command = encode_command_frame(0.0, 0.0, 0.0)
+        successful = False
+        last_error = None
+        for attempt in range(3):
+            if attempt:
+                time.sleep(0.05)
+            try:
+                if port.write(command) != len(command):
+                    raise serial.SerialTimeoutException("short stop-frame write")
+                successful = True
+            except (serial.SerialException, OSError) as error:
+                last_error = error
+        if not successful and last_error is not None:
+            raise last_error
 
     @staticmethod
     def _resolve_serial_port(configured_port: str) -> str:
