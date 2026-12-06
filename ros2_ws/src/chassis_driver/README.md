@@ -96,7 +96,7 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true
 rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
 ```
 
-收齐轮速、IMU 和 EKF 反馈后，等待 8 秒，再执行四段短直行和三次 90° 右转。最后一段朝起点驶回，估计距离起点 5 cm 以内时停车，停车后打印估计偏差。直行速度为 `0.08 m/s`，弧线转弯和返程速度为 `0.05 m/s`。默认弧线模式的理论轨迹约为 `45 cm × 45 cm`，实际轨迹取决于底盘转弯半径和里程计误差。超过 80 cm 的起点距离、转向反了或反馈中断时，测试会停车。估计的停车位置可用地面起点标记比对。
+默认按阿克曼底盘执行。收齐反馈后等待 8 秒，以 `0.10 m/s` 前进并完成三次约 90° 的右转。第一段直行默认 1 m，可用 `first_straight_m` 调整。程序用前两次转弯的实测半径确定第三次转弯的起点，随后根据里程计驶回起点，在估计距离 5 cm 以内停车。轨迹范围取决于实际转弯半径。转向反了、反馈中断、里程计长时间没有进展或动作超时都会停车。终端会打印估计转弯半径和停车偏差，可用地面标记核对。
 
 默认 `right_turn_positive:=true` 按已测底盘的转向极性发送指令。如果底盘使用 ROS 标准的负角速度右转，启动时加 `right_turn_positive:=false`。支持原地转向的底盘可加 `turn_in_place:=true`。`turn_only:=true` 保留原有的定时右转和左转诊断。
 
