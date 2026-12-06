@@ -18,7 +18,7 @@ RGB-D + /odometry/filtered ─────────────────�
                                                            地图话题 + map -> odom TF
 ```
 
-EKF 配置在 `config/ekf.yaml`：轮速计提供前向速度和角速度，质量门控节点只在 RTAB-Map 报告未丢失、内点不少于 20 且平面位姿协方差有效时，才将 `/visual/odom` 转发为 `/visual/odom_valid`。EKF 使用该话题的平面位置与航向，并使用 IMU 的 Z 轴角速度。跟踪失效或内点不足时，视觉测量会被丢弃，EKF 暂时依靠轮速计和 IMU 预测。EKF 发布融合里程计 `/odometry/filtered` 和 `odom -> base_link` TF；RTAB-Map 使用 RGB-D 与融合里程计建图，并发布 `map -> odom` TF。IMU 不直接作为 RTAB-Map 的传感器输入。
+EKF 配置在 `config/ekf.yaml`：轮速计只提供前向速度，质量门控节点只在 RTAB-Map 报告未丢失、内点不少于 20 且平面位姿协方差有效时，才将 `/visual/odom` 转发为 `/visual/odom_valid`。EKF 使用该话题的平面位置与航向，并使用 IMU 的 Z 轴角速度。跟踪失效或内点不足时，视觉测量会被丢弃，EKF 暂时依靠轮速计和 IMU 预测。EKF 发布融合里程计 `/odometry/filtered` 和 `odom -> base_link` TF；RTAB-Map 使用 RGB-D 与融合里程计建图，并发布 `map -> odom` TF。IMU 不直接作为 RTAB-Map 的传感器输入。
 
 固定坐标系由 `robot_state_publisher` 发布：
 
