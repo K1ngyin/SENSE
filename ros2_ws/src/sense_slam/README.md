@@ -145,8 +145,6 @@ ros2 bag play "$bag_dir" --clock --delay 3
 
 ## 8. 用 rosbag 重建地图
 
-重建时将录制的 `/tf_static` 重映射到 `/sense/replay/tf_static`。SLAM 会转发相机等传感器的静态外参，由本次建图重新生成 `map → odom`。
-
 #### 终端 1
 
 ```bash

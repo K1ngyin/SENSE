@@ -23,3 +23,6 @@ ss -tlnp | grep 5901
 
 ## 连接远程VNC桌面
 100.84.21.48:1
+
+## 查看NPU状态
+sudo rk-smi
