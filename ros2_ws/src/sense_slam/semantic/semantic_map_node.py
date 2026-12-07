@@ -16,7 +16,6 @@ from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
 from rclpy.clock import Clock, ClockType
-from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -33,6 +32,12 @@ from visualization_msgs.msg import Marker, MarkerArray
 from .semantic_geometry import DYNAMIC_LABELS, OPTICAL, object_point
 from .semantic_overlay import save_overlay
 from yolov8n_rknn import MODEL, Yolov8n, draw_detections, verify_installation
+
+
+FRAME_HISTORY = 12
+DISPATCH_PERIOD_S = 0.01
+TF_WAIT_S = 0.18
+TF_RETRY_S = 0.03
 
 
 def stamp_ns(stamp):
@@ -78,12 +83,18 @@ class Observation:
 
 
 @dataclass
-class FrameResult:
+class DetectionResult:
     epoch: int
-    stamp: int
+    rgb_stamp: int
+    detections: list[dict]
+    preview: Image | None
+
+
+@dataclass
+class ProjectionResult:
+    epoch: int
+    depth_stamp: int
     samples: list[Observation]
-    preview: Image | None = None
-    tf_error: str | None = None
 
 
 class ObjectTrack:
@@ -134,6 +145,7 @@ class SemanticMap(Node):
         self.graph_sub = self.create_subscription(MapData, "/mapData", self.on_graph, 1)
         self.rgb = message_filters.Subscriber(self, Image, "/camera/color/image_raw",
                                               qos_profile=qos_profile_sensor_data)
+        self.rgb.registerCallback(self.on_rgb)
         self.info = message_filters.Subscriber(self, CameraInfo, "/camera/color/camera_info",
                                                qos_profile=qos_profile_sensor_data)
         self.depth = message_filters.Subscriber(self, Image, "/camera/depth/image_raw",
@@ -148,9 +160,14 @@ class SemanticMap(Node):
         )
         self.sync.registerCallback(self.on_frame)
 
-        self.latest = self.future = None
-        self.last_submit = -1e9
-        self.last_source_stamp = -1
+        self.latest_rgb = self.latest_paired_rgb = None
+        self.inference_future = self.projection_future = None
+        self.rgbd_pairs = {}
+        self.map_detections = {}
+        self.pending_projection = self.waiting_projection = None
+        self.next_tf_check = 0.0
+        self.next_inference = 0.0
+        self.last_source_stamp = self.last_inferred_stamp = self.last_projected_stamp = -1
         self.epoch = 0
         self.tracks = defaultdict(list)
         self.next_id = 1
@@ -161,12 +178,44 @@ class SemanticMap(Node):
         self.last_publish = -1e9
         self.detector = Yolov8n()
         self.detector.__enter__()
-        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rknn")
+        self.inference_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rknn")
+        self.projection_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rgbd-projection")
         self.tick_clock = Clock(clock_type=ClockType.STEADY_TIME)
-        self.timer = self.create_timer(0.05, self.tick, clock=self.tick_clock)
+        self.timer = self.create_timer(DISPATCH_PERIOD_S, self.tick, clock=self.tick_clock)
         self.get_logger().info(f"Ready, RKNN {self.detector.runtime_version}; output={self.output}")
 
+    def on_rgb(self, image):
+        stamp = stamp_ns(image.header.stamp)
+        if image.header.frame_id != OPTICAL or stamp <= 0:
+            return
+        if stamp < self.last_source_stamp - 1_000_000_000:
+            self.epoch += 1
+            self.tracks.clear()
+            self.keyframes.clear()
+            self.optimized.clear()
+            self.rgbd_pairs.clear()
+            self.map_detections.clear()
+            self.latest_paired_rgb = self.pending_projection = self.waiting_projection = None
+            self.latest_grid = None
+            self.next_tf_check = 0.0
+            self.last_inferred_stamp = self.last_projected_stamp = -1
+            self.next_inference = 0.0
+            self.counters.clear()
+            self.next_id = 1
+            self.dirty = True
+        elif stamp <= self.last_source_stamp:
+            return
+        self.last_source_stamp = stamp
+        self.latest_rgb = image
+
+    @staticmethod
+    def remember(cache, stamp, message):
+        cache[stamp] = message
+        if len(cache) > FRAME_HISTORY:
+            cache.pop(next(iter(cache)))
+
     def on_frame(self, rgb, depth):
+        stamp = stamp_ns(rgb.header.stamp)
         if (rgb.header.frame_id != OPTICAL or depth.header.frame_id != OPTICAL
                 or rgb.info.header.frame_id != OPTICAL or depth.encoding != "16UC1"
                 or (rgb.image.width, rgb.image.height) != (depth.width, depth.height)
@@ -175,19 +224,23 @@ class SemanticMap(Node):
                 or rgb.info.k[0] <= 0 or rgb.info.k[4] <= 0 or stamp_ns(depth.header.stamp) <= 0):
             self.counters["invalid_rgbd"] += 1
             return
-        stamp = stamp_ns(rgb.header.stamp)
-        if stamp < self.last_source_stamp - 1_000_000_000:
-            self.epoch += 1
-            self.tracks.clear()
-            self.keyframes.clear()
-            self.optimized.clear()
-            self.latest_grid = None
-            self.counters.clear()
-            self.next_id = 1
-            self.dirty = True
-        self.last_source_stamp = stamp
-        self.latest = (self.epoch, rgb, depth)
         self.counters["paired_frames"] += 1
+        if stamp <= self.last_projected_stamp:
+            return
+        if self.latest_paired_rgb is None or stamp > stamp_ns(self.latest_paired_rgb.header.stamp):
+            self.latest_paired_rgb = rgb.image
+        self.remember(self.rgbd_pairs, stamp, (rgb, depth))
+        self.queue_projection(stamp)
+
+    def queue_projection(self, stamp):
+        if stamp not in self.rgbd_pairs or stamp not in self.map_detections:
+            return
+        rgb, depth = self.rgbd_pairs.pop(stamp)
+        detections = self.map_detections.pop(stamp)
+        if stamp > self.last_projected_stamp and (
+            self.pending_projection is None or stamp > self.pending_projection[0]
+        ):
+            self.pending_projection = (stamp, self.epoch, rgb, depth, detections)
 
     def on_graph(self, data):
         if data.header.frame_id != "map" or len(data.graph.poses_id) != len(data.graph.poses):
@@ -203,7 +256,7 @@ class SemanticMap(Node):
         self.dirty = True
 
     def lookup(self, target, source, time):
-        transform = self.tf.lookup_transform(target, source, time, timeout=Duration(seconds=0.18))
+        transform = self.tf.lookup_transform(target, source, time)
         return Rigid.from_parts(transform.transform.translation, transform.transform.rotation)
 
     def on_grid(self, grid):
@@ -211,36 +264,30 @@ class SemanticMap(Node):
                 and len(grid.data) == grid.info.width * grid.info.height and len(grid.data) > 0):
             self.latest_grid = grid
 
-    def infer(self, epoch, rgb, depth, preview):
-        time = Time.from_msg(depth.header.stamp)
-        image = self.bridge.imgmsg_to_cv2(rgb.image, desired_encoding="bgr8")
+    def infer(self, epoch, rgb, preview):
+        image = self.bridge.imgmsg_to_cv2(rgb, desired_encoding="bgr8")
         candidates, _ = self.detector.detect(image)
         detections = [candidate for candidate in candidates if candidate["confidence"] >= self.score]
-        result = FrameResult(epoch, time.nanoseconds, [])
+        annotated = None
         if preview:
-            annotated = image.copy()
-            draw_detections(cv2, annotated, detections)
-            result.preview = self.bridge.cv2_to_imgmsg(annotated, encoding="bgr8")
-            result.preview.header = rgb.header
+            canvas = image.copy()
+            draw_detections(cv2, canvas, detections)
+            annotated = self.bridge.cv2_to_imgmsg(canvas, encoding="bgr8")
+            annotated.header = rgb.header
+        return DetectionResult(epoch, stamp_ns(rgb.header.stamp), detections, annotated)
 
-        for_map = [detection for detection in detections if detection["category"] not in DYNAMIC_LABELS]
-        if not for_map:
-            return result
-        try:
-            odom_from_camera = self.lookup("odom", OPTICAL, time)
-            map_from_odom = self.lookup("map", "odom", time)
-        except TransformException as exc:
-            result.tf_error = str(exc)
-            return result
+    def project(self, epoch, rgb, depth, detections, odom_from_camera, map_from_odom):
+        time = Time.from_msg(depth.header.stamp)
         depth_mm = self.bridge.imgmsg_to_cv2(depth, desired_encoding="passthrough")
         camera = np.asarray(rgb.info.k).reshape(3, 3), np.asarray(rgb.info.d)
-        for detection in for_map:
+        samples = []
+        for detection in detections:
             projected = object_point(detection["bbox_xyxy"], depth_mm, camera)
             if projected is not None:
                 point = odom_from_camera.apply(projected[0])
-                result.samples.append(Observation(time.nanoseconds, detection["category"],
-                                                  detection["confidence"], point, map_from_odom.apply(point)))
-        return result
+                samples.append(Observation(time.nanoseconds, detection["category"],
+                                           detection["confidence"], point, map_from_odom.apply(point)))
+        return ProjectionResult(epoch, time.nanoseconds, samples)
 
     def position(self, sample):
         if sample.anchor_id is None and self.keyframes:
@@ -256,7 +303,7 @@ class SemanticMap(Node):
         return np.median([self.position(sample) for sample in track.samples], axis=0)
 
     def update_tracks(self, stamp, samples):
-        self.counters["inferred_frames"] += 1
+        self.counters["projected_frames"] += 1
         self.counters["valid_observations"] += len(samples)
         for category, tracks in self.tracks.items():
             self.tracks[category] = [track for track in tracks
@@ -285,9 +332,9 @@ class SemanticMap(Node):
         self.dirty = True
 
     def finish_inference(self, publish_image=True):
-        if self.future is None or not self.future.done():
+        if self.inference_future is None or not self.inference_future.done():
             return
-        future, self.future = self.future, None
+        future, self.inference_future = self.inference_future, None
         try:
             result = future.result()
         except (CvBridgeError, cv2.error, RuntimeError) as exc:
@@ -297,22 +344,90 @@ class SemanticMap(Node):
             return
         if result.epoch != self.epoch:
             return
+
+        self.counters["inferred_frames"] += 1
         if publish_image and result.preview is not None:
             self.image_pub.publish(result.preview)
-        if result.tf_error:
+            self.counters["preview_frames"] += 1
+        self.dirty = True
+
+        static = [detection for detection in result.detections
+                  if detection["category"] not in DYNAMIC_LABELS]
+        if static and result.rgb_stamp > self.last_projected_stamp:
+            self.remember(self.map_detections, result.rgb_stamp, static)
+            self.queue_projection(result.rgb_stamp)
+
+    def finish_projection(self):
+        if self.projection_future is None or not self.projection_future.done():
+            return
+        future, self.projection_future = self.projection_future, None
+        try:
+            result = future.result()
+        except (CvBridgeError, cv2.error, RuntimeError) as exc:
+            self.counters["projection_errors"] += 1
+            self.dirty = True
+            self.get_logger().error(f"Semantic projection failed: {exc}", throttle_duration_sec=5.0)
+            return
+        if result.epoch == self.epoch:
+            self.update_tracks(result.depth_stamp, result.samples)
+
+    def dispatch_projection(self, now):
+        if self.projection_future is not None:
+            return
+        if self.waiting_projection is None:
+            if self.pending_projection is None:
+                return
+            self.waiting_projection = (self.pending_projection, now + TF_WAIT_S)
+            self.pending_projection = None
+            self.next_tf_check = now
+        if now < self.next_tf_check:
+            return
+
+        job, deadline = self.waiting_projection
+        stamp, epoch, rgb, depth, detections = job
+        time = Time.from_msg(depth.header.stamp)
+        try:
+            odom_from_camera = self.lookup("odom", OPTICAL, time)
+            map_from_odom = self.lookup("map", "odom", time)
+        except TransformException as exc:
+            if now < deadline:
+                self.next_tf_check = min(now + TF_RETRY_S, deadline)
+                return
             self.counters["missing_tf"] += 1
-            self.get_logger().warning(f"Skipping map projection without TF: {result.tf_error}",
+            self.dirty = True
+            self.get_logger().warning(f"Skipping map projection without TF: {exc}",
                                       throttle_duration_sec=5.0)
-        self.update_tracks(result.stamp, result.samples)
+        else:
+            self.projection_future = self.projection_worker.submit(
+                self.project, epoch, rgb, depth, detections, odom_from_camera, map_from_odom,
+            )
+        self.last_projected_stamp = stamp
+        self.waiting_projection = None
+
+    def next_rgb(self, preview):
+        raw = self.latest_rgb if preview else None
+        paired = self.latest_paired_rgb
+        # Prefer a recent complete RGB-D pair so the same inference also feeds the map.
+        if paired is not None and stamp_ns(paired.header.stamp) > self.last_inferred_stamp:
+            if raw is None or stamp_ns(raw.header.stamp) - stamp_ns(paired.header.stamp) <= 1e9 / self.rate:
+                return paired
+        if raw is not None and stamp_ns(raw.header.stamp) > self.last_inferred_stamp:
+            return raw
+        return None
 
     def tick(self):
         self.finish_inference()
+        self.finish_projection()
         now = monotonic()
-        if self.latest and self.future is None and now - self.last_submit >= 1 / self.rate:
+        if self.inference_future is None and now >= self.next_inference:
             preview = self.image_pub.get_subscription_count() > 0
-            self.future = self.worker.submit(self.infer, *self.latest, preview)
-            self.latest = None
-            self.last_submit = now
+            rgb = self.next_rgb(preview)
+            if rgb is not None:
+                self.inference_future = self.inference_worker.submit(self.infer, self.epoch, rgb, preview)
+                self.last_inferred_stamp = stamp_ns(rgb.header.stamp)
+                period = 1 / self.rate
+                self.next_inference = max(self.next_inference + period, now + period - DISPATCH_PERIOD_S)
+        self.dispatch_projection(now)
         if self.dirty and now - self.last_publish >= 0.8:
             self.publish_snapshot()
             self.last_publish = now
@@ -408,9 +523,11 @@ class SemanticMap(Node):
 
     def close(self):
         self.timer.cancel()
-        self.worker.shutdown(wait=True, cancel_futures=False)
+        self.inference_worker.shutdown(wait=True)
+        self.projection_worker.shutdown(wait=True)
         try:
             self.finish_inference(publish_image=False)
+            self.finish_projection()
             snapshot = self.snapshot()
             self.save(snapshot)
             self.save_png(snapshot)
