@@ -12,6 +12,7 @@ from time import monotonic
 import cv2
 from cv_bridge import CvBridge, CvBridgeError
 import message_filters
+from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
 from rclpy.clock import Clock, ClockType
@@ -29,8 +30,9 @@ from tf2_ros import Buffer, TransformException, TransformListener
 import torch
 from visualization_msgs.msg import Marker, MarkerArray
 
-from semantic_geometry import DYNAMIC_LABELS, OPTICAL, object_point
-from yolov8n_rknn import MODEL, Yolov8n, verify_installation
+from .semantic_geometry import DYNAMIC_LABELS, OPTICAL, object_point
+from .semantic_overlay import save_overlay
+from yolov8n_rknn import MODEL, Yolov8n, draw_detections, verify_installation
 
 
 def stamp_ns(stamp):
@@ -75,6 +77,15 @@ class Observation:
     anchor_point: np.ndarray | None = None
 
 
+@dataclass
+class FrameResult:
+    epoch: int
+    stamp: int
+    samples: list[Observation]
+    preview: Image | None = None
+    tf_error: str | None = None
+
+
 class ObjectTrack:
     def __init__(self, track_id, sample):
         self.id = track_id
@@ -114,6 +125,12 @@ class SemanticMap(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.marker_pub = self.create_publisher(MarkerArray, "~/markers", latched)
         self.map_pub = self.create_publisher(String, "~/objects", latched)
+        self.image_pub = self.create_publisher(Image, "~/rgb_detections", qos_profile_sensor_data)
+        self.latest_grid = None
+        self.grid_sub = (
+            self.create_subscription(OccupancyGrid, "/map", self.on_grid, latched)
+            if self.output is not None else None
+        )
         self.graph_sub = self.create_subscription(MapData, "/mapData", self.on_graph, 1)
         self.rgb = message_filters.Subscriber(self, Image, "/camera/color/image_raw",
                                               qos_profile=qos_profile_sensor_data)
@@ -164,6 +181,7 @@ class SemanticMap(Node):
             self.tracks.clear()
             self.keyframes.clear()
             self.optimized.clear()
+            self.latest_grid = None
             self.counters.clear()
             self.next_id = 1
             self.dirty = True
@@ -188,25 +206,41 @@ class SemanticMap(Node):
         transform = self.tf.lookup_transform(target, source, time, timeout=Duration(seconds=0.18))
         return Rigid.from_parts(transform.transform.translation, transform.transform.rotation)
 
-    def infer(self, epoch, rgb, depth):
+    def on_grid(self, grid):
+        if (grid.header.frame_id == "map" and grid.info.resolution > 0
+                and len(grid.data) == grid.info.width * grid.info.height and len(grid.data) > 0):
+            self.latest_grid = grid
+
+    def infer(self, epoch, rgb, depth, preview):
         time = Time.from_msg(depth.header.stamp)
-        odom_from_camera = self.lookup("odom", OPTICAL, time)
-        map_from_odom = self.lookup("map", "odom", time)
         image = self.bridge.imgmsg_to_cv2(rgb.image, desired_encoding="bgr8")
+        candidates, _ = self.detector.detect(image)
+        detections = [candidate for candidate in candidates if candidate["confidence"] >= self.score]
+        result = FrameResult(epoch, time.nanoseconds, [])
+        if preview:
+            annotated = image.copy()
+            draw_detections(cv2, annotated, detections)
+            result.preview = self.bridge.cv2_to_imgmsg(annotated, encoding="bgr8")
+            result.preview.header = rgb.header
+
+        for_map = [detection for detection in detections if detection["category"] not in DYNAMIC_LABELS]
+        if not for_map:
+            return result
+        try:
+            odom_from_camera = self.lookup("odom", OPTICAL, time)
+            map_from_odom = self.lookup("map", "odom", time)
+        except TransformException as exc:
+            result.tf_error = str(exc)
+            return result
         depth_mm = self.bridge.imgmsg_to_cv2(depth, desired_encoding="passthrough")
         camera = np.asarray(rgb.info.k).reshape(3, 3), np.asarray(rgb.info.d)
-        detections, _ = self.detector.detect(image)
-        samples = []
-        for detection in detections:
-            label = detection["category"]
-            if label in DYNAMIC_LABELS or detection["confidence"] < self.score:
-                continue
+        for detection in for_map:
             projected = object_point(detection["bbox_xyxy"], depth_mm, camera)
             if projected is not None:
                 point = odom_from_camera.apply(projected[0])
-                samples.append(Observation(time.nanoseconds, label, detection["confidence"],
-                                           point, map_from_odom.apply(point)))
-        return epoch, time.nanoseconds, samples
+                result.samples.append(Observation(time.nanoseconds, detection["category"],
+                                                  detection["confidence"], point, map_from_odom.apply(point)))
+        return result
 
     def position(self, sample):
         if sample.anchor_id is None and self.keyframes:
@@ -250,22 +284,33 @@ class SemanticMap(Node):
                     self.next_id += 1
         self.dirty = True
 
+    def finish_inference(self, publish_image=True):
+        if self.future is None or not self.future.done():
+            return
+        future, self.future = self.future, None
+        try:
+            result = future.result()
+        except (CvBridgeError, cv2.error, RuntimeError) as exc:
+            self.counters["inference_errors"] += 1
+            self.dirty = True
+            self.get_logger().error(f"Semantic inference failed: {exc}", throttle_duration_sec=5.0)
+            return
+        if result.epoch != self.epoch:
+            return
+        if publish_image and result.preview is not None:
+            self.image_pub.publish(result.preview)
+        if result.tf_error:
+            self.counters["missing_tf"] += 1
+            self.get_logger().warning(f"Skipping map projection without TF: {result.tf_error}",
+                                      throttle_duration_sec=5.0)
+        self.update_tracks(result.stamp, result.samples)
+
     def tick(self):
-        if self.future and self.future.done():
-            try:
-                epoch, stamp, samples = self.future.result()
-                if epoch == self.epoch:
-                    self.update_tracks(stamp, samples)
-            except TransformException as exc:
-                self.counters["missing_tf"] += 1
-                self.get_logger().warning(f"Skipping frame without TF: {exc}", throttle_duration_sec=5.0)
-            except (CvBridgeError, cv2.error, RuntimeError) as exc:
-                self.counters["inference_errors"] += 1
-                self.get_logger().error(f"Semantic inference failed: {exc}", throttle_duration_sec=5.0)
-            self.future = None
+        self.finish_inference()
         now = monotonic()
         if self.latest and self.future is None and now - self.last_submit >= 1 / self.rate:
-            self.future = self.worker.submit(self.infer, *self.latest)
+            preview = self.image_pub.get_subscription_count() > 0
+            self.future = self.worker.submit(self.infer, *self.latest, preview)
             self.latest = None
             self.last_submit = now
         if self.dirty and now - self.last_publish >= 0.8:
@@ -338,11 +383,39 @@ class SemanticMap(Node):
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
+    def save_png(self, snapshot):
+        if self.output is None:
+            return
+        grid = self.latest_grid
+        if grid is None:
+            self.get_logger().warning("No occupancy grid was received; semantic PNG unavailable.")
+            return
+        info = grid.info
+        cells = np.asarray(grid.data).reshape(info.height, info.width)
+        known = cells >= 0
+        gray = np.full(cells.shape, 205, dtype=np.uint8)
+        gray[known] = np.rint((100 - cells[known].astype(float)) * 2.54).astype(np.uint8)
+        location, orientation = info.origin.position, info.origin.orientation
+        try:
+            yaw = Rotation.from_quat([orientation.x, orientation.y, orientation.z, orientation.w]).as_euler("xyz")[2]
+            png = self.output.with_suffix(".png")
+            trajectory = [pose.position[:2] for _, pose in sorted(self.optimized.items())]
+            save_overlay(png, gray[::-1], info.resolution, (location.x, location.y, yaw),
+                         snapshot["objects"], trajectory)
+            self.get_logger().info(f"Saved semantic overlay to {png}")
+        except (OSError, ValueError, cv2.error) as exc:
+            self.get_logger().error(f"Could not save semantic overlay: {exc}")
+
     def close(self):
         self.timer.cancel()
-        self.worker.shutdown(wait=True, cancel_futures=True)
-        self.save(self.snapshot())
-        self.detector.__exit__(None, None, None)
+        self.worker.shutdown(wait=True, cancel_futures=False)
+        try:
+            self.finish_inference(publish_image=False)
+            snapshot = self.snapshot()
+            self.save(snapshot)
+            self.save_png(snapshot)
+        finally:
+            self.detector.__exit__(None, None, None)
 
 
 def main():

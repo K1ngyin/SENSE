@@ -9,7 +9,7 @@ package_name = "sense_slam"
 setup(
     name=package_name,
     version="0.1.0",
-    packages=[package_name],
+    packages=[package_name, "semantic"],
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         (os.path.join("share", package_name), ["package.xml"]),
@@ -22,7 +22,8 @@ setup(
         "console_scripts": [
             "visual_odom_gate = sense_slam.visual_odom_gate:main",
             "replay_static_tf = sense_slam.replay_static_tf:main",
-            "semantic_map = sense_slam.semantic_launcher:main",
+            "semantic_map = semantic.semantic_launcher:main",
+            "semantic_map_export = semantic.semantic_launcher:export",
         ],
     },
     zip_safe=True,

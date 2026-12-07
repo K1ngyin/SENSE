@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 
-def main():
+def run(module):
     configured = os.environ.get("SENSE_PROJECT_ROOT")
     if configured:
         root = Path(configured).expanduser().resolve()
@@ -18,4 +18,13 @@ def main():
         raise SystemExit(f"RKNN environment missing. Run {detector / 'setup_rk3588.sh'} first.")
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(detector), env.get("PYTHONPATH"))))
-    os.execve(python, [python, "-m", "sense_slam.semantic_map_node", *sys.argv[1:]], env)
+    os.execve(python, [python, "-m", module, *sys.argv[1:]], env)
+
+
+
+def main():
+    run("semantic.semantic_map_node")
+
+
+def export():
+    run("semantic.semantic_overlay")

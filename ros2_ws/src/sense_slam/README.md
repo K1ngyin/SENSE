@@ -56,7 +56,6 @@ source install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py semantic_map:=true
 ```
 
-回到之前经过且视角相近的位置后，可用 `ros2 topic echo /info --field loop_closure_id` 检查回环。正值是通过验收的回环所匹配的历史节点编号。
 
 ## 4. 环境加载与一键 RViz2 启动
 
@@ -66,6 +65,7 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash
 rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz"
 ```
+
 
 ## 5. 轮式里程计和 IMU 动作测试
 
