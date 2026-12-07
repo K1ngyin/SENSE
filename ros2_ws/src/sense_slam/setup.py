@@ -22,6 +22,7 @@ setup(
         "console_scripts": [
             "visual_odom_gate = sense_slam.visual_odom_gate:main",
             "replay_static_tf = sense_slam.replay_static_tf:main",
+            "semantic_map = sense_slam.semantic_launcher:main",
         ],
     },
     zip_safe=True,

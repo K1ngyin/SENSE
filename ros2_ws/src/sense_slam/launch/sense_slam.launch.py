@@ -14,6 +14,7 @@ from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _include(package, launch_file, launch_arguments=None, *, condition=None):
@@ -168,6 +169,8 @@ def generate_launch_description():
 
     visual_config = os.path.join(slam_share, "config", "visual_odometry.yaml")
     visual_odometry = LaunchConfiguration("visual_odometry")
+    semantic_map = LaunchConfiguration("semantic_map")
+    semantic_rate = LaunchConfiguration("semantic_inference_hz")
     replay = LaunchConfiguration("replay")
     live_only = UnlessCondition(replay)
 
@@ -290,6 +293,16 @@ def generate_launch_description():
                 default_value="false",
                 description="Use bag time and recorded static TF instead of live drivers",
             ),
+            DeclareLaunchArgument(
+                "semantic_map",
+                default_value="false",
+                description="Run RK3588 YOLOv8n RGB-D semantic mapping alongside SLAM",
+            ),
+            DeclareLaunchArgument(
+                "semantic_inference_hz",
+                default_value="8.0",
+                description="Maximum semantic inference rate in Hz",
+            ),
             SetParameter(name="use_sim_time", value=True, condition=IfCondition(replay)),
             robot_description,
             camera_driver,
@@ -305,6 +318,20 @@ def generate_launch_description():
             ),
             OpaqueFunction(
                 function=_launch_rtabmap, args=[database_path, localization, loop_closure]
+            ),
+            Node(
+                package="sense_slam",
+                executable="semantic_map",
+                additional_env={"SENSE_PROJECT_ROOT": str(project_root)},
+                name="semantic_map",
+                output="screen",
+                condition=IfCondition(semantic_map),
+                parameters=[{
+                    "inference_hz": ParameterValue(semantic_rate, value_type=float),
+                    "output_path": str(run_dir / "semantic_map.json"),
+                    "map_version": timestamp,
+                    "slam_database": ParameterValue(database_path, value_type=str),
+                }],
             ),
         ]
     )

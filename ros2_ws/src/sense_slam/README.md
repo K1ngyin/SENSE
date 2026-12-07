@@ -53,7 +53,7 @@ source install/setup.bash
 cd ~/project/SENSE/ros2_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-ros2 launch sense_slam sense_slam.launch.py
+ros2 launch sense_slam sense_slam.launch.py semantic_map:=true
 ```
 
 回到之前经过且视角相近的位置后，可用 `ros2 topic echo /info --field loop_closure_id` 检查回环。正值是通过验收的回环所匹配的历史节点编号。
@@ -91,7 +91,7 @@ ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
 source /opt/ros/humble/setup.bash
 source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
 
-ros2 launch sense_slam sense_slam.launch.py
+ros2 launch sense_slam sense_slam.launch.py semantic_map:=true
 ```
 
 #### 终端 2
@@ -151,7 +151,7 @@ ros2 bag play "$bag_dir" --clock --delay 3
 source /opt/ros/humble/setup.bash
 source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
 
-ros2 launch sense_slam sense_slam.launch.py replay:=true
+ros2 launch sense_slam sense_slam.launch.py replay:=true semantic_map:=true
 ```
 
 #### 终端 2
