@@ -1,0 +1,5 @@
+/.rknn/
+/.venv/
+/models/
+/results/
+/__pycache__/
