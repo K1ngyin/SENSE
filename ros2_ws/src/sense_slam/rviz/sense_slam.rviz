@@ -52,7 +52,7 @@ Visualization Manager:
       Cloud max depth (m): 4
       Cloud voxel size (m): 0.01
       Download namespace: rtabmap
-      Enabled: true
+      Enabled: false
       Name: MapCloud
       Topic:
         Depth: 5
@@ -60,7 +60,7 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /mapData
-      Value: true
+      Value: false
     - Class: rviz_default_plugins/Odometry
       Name: Chassis odometry (orange)
       Enabled: true

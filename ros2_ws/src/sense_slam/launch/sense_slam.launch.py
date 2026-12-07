@@ -83,14 +83,16 @@ def _launch_odometry(context, ekf_config, visual_config, visual_odometry):
     return nodes
 
 
-def _launch_rtabmap(context, database_path, localization, replay):
+def _launch_rtabmap(context, database_path, localization, loop_closure):
     localizing = IfCondition(localization).evaluate(context)
+    closing_loops = IfCondition(loop_closure).evaluate(context)
+    rtabmap_publishes_tf = localizing or closing_loops
     parameters = {
         "frame_id": "base_link",
         "map_frame_id": "map",
         # RTAB-Map looks up the main EKF pose in TF at the image timestamp.
         "odom_frame_id": "odom",
-        "publish_tf": localizing,
+        "publish_tf": rtabmap_publishes_tf,
         "subscribe_rgb": True,
         "subscribe_depth": True,
         "subscribe_rgbd": False,
@@ -111,9 +113,10 @@ def _launch_rtabmap(context, database_path, localization, replay):
         "Rtabmap/DetectionRate": "1.0",
     }
     if not localizing:
-        # Place depth observations using odometry poses during mapping.
         parameters.update({
-            "Kp/MaxFeatures": "-1",
+            "Kp/MaxFeatures": "500" if closing_loops else "-1",
+            "Optimizer/Iterations": "20" if closing_loops else "0",
+            "Reg/Force3DoF": "true",
             # Integrate free-space observations even while the robot is stopped.
             "RGBD/LinearUpdate": "0.0",
             "RGBD/AngularUpdate": "0.0",
@@ -124,7 +127,6 @@ def _launch_rtabmap(context, database_path, localization, replay):
             "RGBD/NeighborLinkRefining": "false",
             "RGBD/ProximityBySpace": "false",
             "RGBD/ProximityByTime": "false",
-            "Optimizer/Iterations": "0",
         })
 
     rtabmap = Node(
@@ -140,7 +142,7 @@ def _launch_rtabmap(context, database_path, localization, replay):
             ("odom", "/odometry/filtered"),
         ],
     )
-    if localizing or IfCondition(replay).evaluate(context):
+    if rtabmap_publishes_tf:
         return [rtabmap]
 
     map_to_odom = Node(
@@ -174,6 +176,7 @@ def generate_launch_description():
     odom_yaw_source = LaunchConfiguration("odom_yaw_source")
     database_path = LaunchConfiguration("database_path")
     localization = LaunchConfiguration("localization")
+    loop_closure = LaunchConfiguration("loop_closure")
     camera_x = LaunchConfiguration("camera_x")
     camera_y = LaunchConfiguration("camera_y")
     camera_z = LaunchConfiguration("camera_z")
@@ -266,6 +269,11 @@ def generate_launch_description():
                     "Use visual localization against an existing RTAB-Map database"
                 ),
             ),
+            DeclareLaunchArgument(
+                "loop_closure",
+                default_value="true",
+                description="Enable visual loop closure and pose-graph optimization during mapping",
+            ),
             DeclareLaunchArgument("camera_x", default_value="0.0"),
             DeclareLaunchArgument("camera_y", default_value="0.0"),
             DeclareLaunchArgument("camera_z", default_value="0.10"),
@@ -290,8 +298,13 @@ def generate_launch_description():
                 function=_launch_odometry, args=[ekf_config, visual_config, visual_odometry]
             ),
             imu_trail_ekf,
+            Node(
+                package="sense_slam",
+                executable="replay_static_tf",
+                condition=IfCondition(replay),
+            ),
             OpaqueFunction(
-                function=_launch_rtabmap, args=[database_path, localization, replay]
+                function=_launch_rtabmap, args=[database_path, localization, loop_closure]
             ),
         ]
     )

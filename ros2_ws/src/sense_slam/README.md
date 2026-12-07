@@ -21,7 +21,7 @@ flowchart TD
 
 主 EKF 融合轮速提供的前向速度 `vx`、IMU 提供的 Z 轴角速度 `wz`，以及通过质量检查的视觉 `vx` 和 `wz`。视觉丢跟踪时，轮速和 IMU 继续提供里程计。`visual_odometry:=false` 可关闭视觉输入。主 EKF 发布 `/odometry/filtered` 和 `odom → base_link` TF。
 
-RTAB-Map 用图像时刻的 `odom → base_link` TF 将深度观测放入二维栅格。默认建图使用静态的 `map → odom`，并关闭建图后端的视觉特征提取、回环检测和位姿图优化。`localization:=true` 使用含视觉特征的旧数据库，RTAB-Map 通过 `map → odom` 将当前轨迹对齐到旧地图。
+RTAB-Map 用图像时刻的 `odom → base_link` TF 放置深度观测。默认建图开启视觉回环和二维位姿图优化，RTAB-Map 通过动态的 `map → odom` 应用回环校正。`loop_closure:=false` 可切换到使用静态 `map → odom` 的纯里程计建图。`localization:=true` 使用含视觉特征的已有数据库，RTAB-Map 通过 `map → odom` 将当前轨迹对齐到旧地图。
 
 建图时，RTAB-Map 即使在车体静止时也会以最高 1 Hz 的频率融合深度栅格。动态物体移开后，相机观测到地面或后方物体时，射线穿过的旧占用格会随着多次有效观测更新为空闲。缺少有效空闲观测时，保留原有占用。可在 RViz 的 `Map` 显示项中查看 `/map` 的变化。
 
@@ -55,6 +55,8 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash
 ros2 launch sense_slam sense_slam.launch.py
 ```
+
+回到之前经过且视角相近的位置后，可用 `ros2 topic echo /info --field loop_closure_id` 检查回环。正值是通过验收的回环所匹配的历史节点编号。
 
 ## 4. 环境加载与一键 RViz2 启动
 
@@ -143,6 +145,8 @@ ros2 bag play "$bag_dir" --clock --delay 3
 
 ## 8. 用 rosbag 重建地图
 
+重建时将录制的 `/tf_static` 重映射到 `/sense/replay/tf_static`。SLAM 会转发相机等传感器的静态外参，由本次建图重新生成 `map → odom`。
+
 #### 终端 1
 
 ```bash
@@ -172,5 +176,6 @@ bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
 ros2 bag play "$bag_dir" --clock --delay 3 --topics \
   /camera/color/image_raw /camera/color/camera_info \
   /camera/depth/image_raw /camera/depth/camera_info \
-  /wheel/odom_raw /imu/data_raw /tf_static
+  /wheel/odom_raw /imu/data_raw /tf_static \
+  --remap /tf_static:=/sense/replay/tf_static
 ```

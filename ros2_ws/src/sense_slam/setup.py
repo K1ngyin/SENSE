@@ -21,6 +21,7 @@ setup(
     entry_points={
         "console_scripts": [
             "visual_odom_gate = sense_slam.visual_odom_gate:main",
+            "replay_static_tf = sense_slam.replay_static_tf:main",
         ],
     },
     zip_safe=True,
