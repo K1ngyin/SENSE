@@ -165,7 +165,8 @@ def generate_launch_description():
     logs_dir = run_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
     default_database_path = run_dir / f"sense_slam_{timestamp}.db"
-    ekf_config = os.path.join(slam_share, "config", "ekf.yaml")
+    chassis_share = get_package_share_directory("chassis_driver")
+    ekf_config = os.path.join(chassis_share, "config", "ekf.yaml")
 
     visual_config = os.path.join(slam_share, "config", "visual_odometry.yaml")
     visual_odometry = LaunchConfiguration("visual_odometry")

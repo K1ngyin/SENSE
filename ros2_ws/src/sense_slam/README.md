@@ -47,7 +47,7 @@ colcon build --packages-up-to sense_slam
 source install/setup.bash
 ```
 
-## 3. 环境加载与启动节点
+## 3. 启动节点
 
 ```bash
 cd ~/project/SENSE/ros2_ws
@@ -57,7 +57,7 @@ ros2 launch sense_slam sense_slam.launch.py semantic_map:=true
 ```
 
 
-## 4. 环境加载与一键 RViz2 启动
+## 4. 一键 RViz2 启动
 
 ```bash
 cd ~/project/SENSE/ros2_ws
@@ -67,23 +67,7 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz"
 ```
 
 
-## 5. 轮式里程计和 IMU 动作测试
-
-```bash
-cd ~/project/SENSE/ros2_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/wheel_imu_test.rviz"
-```
-
-```bash
-cd ~/project/SENSE/ros2_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-ros2 launch sense_slam wheel_imu_test.launch.py move:=true use_rviz:=false
-```
-
-## 6. 录制 SLAM rosbag
+## 5. 录制 SLAM rosbag
 
 #### 终端 1
 
@@ -120,7 +104,7 @@ ros2 bag info "$bag_dir"
 du -sh "$bag_dir"
 ```
 
-## 7. 回放 rosbag
+## 6. 回放 rosbag
 
 #### 终端 1
 
@@ -143,7 +127,7 @@ ros2 bag info "$bag_dir"
 ros2 bag play "$bag_dir" --clock --delay 3
 ```
 
-## 8. 用 rosbag 重建地图
+## 7. 用 rosbag 重建地图
 
 #### 终端 1
 

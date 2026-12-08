@@ -1,6 +1,6 @@
 # WHEELTEC L150 轮式里程计与 IMU 运动测试复盘
 
-适用于 SENSE 项目中的 WHEELTEC L150-C30D SE 底盘和香橙派 ROS 2 Humble 工作区。测试入口是 [wheel_imu_test.launch.py](../../ros2_ws/src/sense_slam/launch/wheel_imu_test.launch.py)。
+适用于 SENSE 项目中的 WHEELTEC L150-C30D SE 底盘和香橙派 ROS 2 Humble 工作区。测试入口是 [wheel_imu_test.launch.py](../../ros2_ws/src/chassis_driver/launch/wheel_imu_test.launch.py)。
 
 ## 2. 实车转一圈，IMU 航向只显示约 90°
 
@@ -28,7 +28,7 @@ angular_velocity_rad_s = raw_count * radians(2000.0) / 32768.0
 | 蓝线 | `/chassis_test/imu_odom` | 轮速 | EKF 对轮速及 IMU Z 轴角速度做预测与更新 |
 | 原始轮式参考，需手动添加 | `/wheel/odom_raw` | 轮速 | 用 STM32 上报的轮式角速度直接积分 |
 
-修复后橙线和蓝线共用轮速与 IMU，因此两条线接近是预期结果。要量化**纯轮式航向误差**，比较原始轮式参考和蓝线。也可以加 `odom_yaw_source:=wheel`，让橙线显示纯轮式结果。 [底盘里程计实现](../../ros2_ws/src/chassis_driver/chassis_driver/serial_driver_node.py) · [SLAM 与运动测试共用的 EKF 配置](../../ros2_ws/src/sense_slam/config/ekf.yaml) · [RViz 配置](../../ros2_ws/src/sense_slam/rviz/wheel_imu_test.rviz)
+修复后橙线和蓝线共用轮速与 IMU，因此两条线接近是预期结果。要量化**纯轮式航向误差**，比较原始轮式参考和蓝线。也可以加 `odom_yaw_source:=wheel`，让橙线显示纯轮式结果。 [底盘里程计实现](../../ros2_ws/src/chassis_driver/chassis_driver/serial_driver_node.py) · [SLAM 与运动测试共用的 EKF 配置](../../ros2_ws/src/chassis_driver/config/ekf.yaml) · [RViz 配置](../../ros2_ws/src/chassis_driver/rviz/wheel_imu_test.rviz)
 
 同一组虚拟串口右转输入的验证结果如下。这些数值用于验证代码走向，实车误差以现场采集为准。
 

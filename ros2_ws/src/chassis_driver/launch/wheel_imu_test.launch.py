@@ -9,7 +9,7 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
-    slam_share = FindPackageShare("sense_slam")
+    chassis_share = FindPackageShare("chassis_driver")
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="auto", description="STM32 serial port."),
         DeclareLaunchArgument(
@@ -46,7 +46,7 @@ def generate_launch_description():
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
-                FindPackageShare("chassis_driver"), "launch", "chassis_driver.launch.py",
+                chassis_share, "launch", "chassis_driver.launch.py",
             ])),
             launch_arguments={
                 "port": LaunchConfiguration("port"),
@@ -68,14 +68,14 @@ def generate_launch_description():
             executable="ekf_node",
             name="wheel_imu_test_ekf",
             output="screen",
-            parameters=[PathJoinSubstitution([slam_share, "config", "ekf.yaml"])],
+            parameters=[PathJoinSubstitution([chassis_share, "config", "ekf.yaml"])],
             remappings=[("odometry/filtered", "/chassis_test/imu_odom")],
         ),
         Node(
             package="rviz2",
             executable="rviz2",
             output="screen",
-            arguments=["-d", PathJoinSubstitution([slam_share, "rviz", "wheel_imu_test.rviz"])],
+            arguments=["-d", PathJoinSubstitution([chassis_share, "rviz", "wheel_imu_test.rviz"])],
             condition=IfCondition(LaunchConfiguration("use_rviz")),
         ),
         Node(
