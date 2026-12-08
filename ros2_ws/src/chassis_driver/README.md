@@ -14,6 +14,7 @@
 
 反馈帧没有 STM32 时间戳，消息时间戳使用计算板 ROS 时钟，速度积分间隔使用本地单调时钟。超过 `max_integration_dt_sec` 的间隔不用于位姿积分，并计入诊断信息。
 
+
 ## `/cmd_vel` 控制
 
 订阅类型为 `geometry_msgs/msg/Twist`。支持 `linear.x`（m/s）和 `angular.z`（rad/s）；L150 不支持 Y 轴平移，`linear.y` 及其他未支持分量会被忽略并记入诊断。控制帧以 20 Hz 定期发送，超过 `cmd_vel_timeout_sec` 没有新命令时自动发送零速度。默认速度限制为 `linear.x` ±0.2 m/s、`angular.z` ±0.5 rad/s，超过后会限幅；可在 YAML 中修改。
@@ -78,3 +79,12 @@ source install/setup.bash
 ros2 launch chassis_driver autonomous_explore_test.launch.py move:=true use_rviz:=false
 ```
 
+## 键盘控制测试
+
+```bash
+cd /home/ucas/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select chassis_driver
+source install/setup.bash
+ros2 launch chassis_driver keyboard_test.launch.py
+```
