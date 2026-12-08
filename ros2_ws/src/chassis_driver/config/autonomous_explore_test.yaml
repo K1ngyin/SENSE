@@ -1,0 +1,25 @@
+/**/autonomous_explore:
+  ros__parameters:
+    speed_mps: 0.10
+    min_turn_radius_m: 0.25
+    lookahead_m: 0.80
+
+    # Measure the vehicle and camera coverage before driving. Distances are in base_link.
+    front_extent_m: 0.22
+    rear_extent_m: 0.22
+    half_width_m: 0.21
+    rear_axle_offset_m: 0.14
+    footprint_margin_m: 0.06
+    blind_zone_end_x_m: 0.56
+    min_obstacle_height_m: 0.035
+    max_obstacle_height_m: 0.32
+
+    # Starting values. Set from measured braking and vision latency on the test surface.
+    braking_margin_m: 0.12
+    braking_deceleration_mps2: 0.15
+    reaction_time_s: 0.65
+    depth_timeout_s: 0.35
+    odom_timeout_s: 0.40
+    # Turn before reaching an obstacle. Distance starts at the padded front bumper.
+    avoid_distance_m: 0.55
+    turn_hold_s: 1.0

@@ -27,6 +27,7 @@ setup(
         "console_scripts": [
             "chassis_driver = chassis_driver.serial_driver_node:main",
             "chassis_motion_test = chassis_driver.motion_test:main",
+            "autonomous_explore = chassis_driver.autonomous_explore:main",
         ],
     },
 )

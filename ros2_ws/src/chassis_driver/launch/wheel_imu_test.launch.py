@@ -39,6 +39,8 @@ def generate_launch_description():
             "right_turn_seconds", default_value="4.0",
             description="Duration of the nominal trajectory's right-turn command in seconds.",
         ),
+        DeclareLaunchArgument("cmd_vel_topic", default_value="/chassis_test/cmd_vel",
+                              description="Velocity command topic for the test."),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start RViz2."),
         DeclareLaunchArgument(
             "odom_yaw_source", default_value="imu", choices=["imu", "wheel"],
@@ -52,7 +54,7 @@ def generate_launch_description():
                 "port": LaunchConfiguration("port"),
                 "odom_topic": "/wheel/odom",
                 "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
-                "cmd_vel_topic": "/chassis_test/cmd_vel",
+                "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
             }.items(),
         ),
         GroupAction(actions=[
@@ -82,7 +84,10 @@ def generate_launch_description():
             package="chassis_driver",
             executable="chassis_motion_test",
             output="screen",
-            remappings=[("/wheel/odom", "/wheel/odom_raw")],
+            remappings=[
+                ("/wheel/odom", "/wheel/odom_raw"),
+                ("/chassis_test/cmd_vel", LaunchConfiguration("cmd_vel_topic")),
+            ],
             parameters=[{
                 "timed_trajectory": True,
                 "right_turn_seconds": ParameterValue(

@@ -66,3 +66,15 @@ source /opt/ros/humble/setup.bash
 source install/setup.bash
 ros2 launch chassis_driver wheel_imu_test.launch.py move:=true use_rviz:=false
 ```
+
+## 无地图自主探索测试
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-up-to chassis_driver
+source install/setup.bash
+ros2 launch chassis_driver autonomous_explore_test.launch.py move:=true use_rviz:=false
+```
+
