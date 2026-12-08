@@ -23,3 +23,18 @@
     # Turn before reaching an obstacle. Distance starts at the padded front bumper.
     avoid_distance_m: 0.55
     turn_hold_s: 1.0
+
+    # Odometry visit grid; this does not encode obstacle occupancy.
+    grid_cell_size_m: 0.50
+    grid_lookahead_m: 0.80
+
+    # Use a scan with rear coverage and a calibrated transform to base_link.
+    rear_scan_topic: "/scan"
+    rear_scan_timeout_s: 0.35
+    reverse_speed_mps: 0.06
+    reverse_distance_m: 0.20
+    reverse_timeout_s: 5.0
+
+    # Briefly retain a confirmed close obstacle if the next depth frames go black.
+    blind_depth_valid_fraction: 0.01
+    blind_obstacle_memory_s: 1.0
