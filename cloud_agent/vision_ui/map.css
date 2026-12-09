@@ -1,0 +1,42 @@
+.monitor-grid {
+  grid-template-columns: minmax(0, 2.05fr) minmax(240px, 1fr);
+  align-items: stretch;
+}
+.map-panel { grid-row: span 2; min-width: 0; }
+.map-panel.is-expanded { grid-column: 1 / -1; grid-row: auto; }
+.monitor-grid:has(.is-expanded) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.map-actions { display: flex; align-items: center; gap: 12px; }
+.map-actions .quiet { white-space: nowrap; }
+.map-stage {
+  flex: 1;
+  min-height: 265px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background-color: #edf2ec;
+  background-image: linear-gradient(#71937618 1px,transparent 1px), linear-gradient(90deg,#71937618 1px,transparent 1px);
+  background-size: 24px 24px;
+  background-position: center;
+  border-block: 1px solid #dfe7df;
+}
+.map-panel.is-expanded .map-stage { min-height: clamp(320px, 65vh, 860px); }
+.map-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-placeholder { display: grid; justify-items: center; gap: 6px; padding: 18px; text-align: center; color: #3e584c; }
+.map-placeholder strong { font-size: 16px; }
+.map-placeholder p { color: var(--muted); font-size: 13px; }
+.map-placeholder .empty-map-icon { margin-bottom: 4px; }
+.map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 17px; padding: 11px 16px 4px; }
+.map-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #475c52; }
+.map-legend i { display: inline-block; height: 11px; width: 11px; border-radius: 2px; border: 1px solid #a5b0a9; }
+.map-legend .free { background: #f4f6f2; }
+.map-legend .occupied { background: #293931; border-color: #293931; }
+.map-legend .unknown { background: #aeb8b4; }
+.map-legend .robot { border: 0; background: #087a66; clip-path: polygon(100% 50%, 0 0, 20% 50%, 0 100%); }
+.map-details { padding: 4px 16px 11px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#map-notice { color: #825524; }
+@media (max-width:740px) {
+  .monitor-grid,.monitor-grid:has(.is-expanded) { grid-template-columns: minmax(0, 1fr); }
+  .map-panel { grid-row: auto; }
+  .map-stage { min-height: 215px; }
+  .map-actions { gap: 6px; }
+}
