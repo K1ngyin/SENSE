@@ -1,6 +1,8 @@
 """ROS 2 node bridging STM32 chassis feedback and cmd_vel control."""
 
+import glob
 import math
+import os
 import queue
 import threading
 import time
@@ -26,6 +28,21 @@ class ReceivedFrame:
     ros_stamp: object
 
 
+@dataclass
+class PlanarPose:
+    x: float = 0.0
+    y: float = 0.0
+    yaw: float = 0.0
+
+    def integrate(self, vx: float, vy: float, wz: float, dt: float) -> None:
+        delta_yaw = wz * dt
+        midpoint_yaw = self.yaw + delta_yaw * 0.5
+        self.x += (vx * math.cos(midpoint_yaw) - vy * math.sin(midpoint_yaw)) * dt
+        self.y += (vx * math.sin(midpoint_yaw) + vy * math.cos(midpoint_yaw)) * dt
+        yaw = self.yaw + delta_yaw
+        self.yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+
+
 class ChassisDriverNode(Node):
     """Bidirectional ROS 2 bridge for STM32 chassis feedback and velocity commands."""
 
@@ -42,6 +59,7 @@ class ChassisDriverNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
         )
         self._odom_pub = self.create_publisher(Odometry, self._odom_topic, topic_qos)
+        self._raw_odom_pub = self.create_publisher(Odometry, self._odom_topic + "_raw", topic_qos)
         self._imu_pub = self.create_publisher(Imu, self._imu_topic, topic_qos)
         self._battery_pub = self.create_publisher(
             BatteryState, self._battery_topic, topic_qos
@@ -72,6 +90,8 @@ class ChassisDriverNode(Node):
         self._cmd_last_received_monotonic: Optional[float] = None
         self._cmd_state = "waiting"
         self._cmd_tx_count = 0
+        self._cmd_nonzero_tx_count = 0
+        self._cmd_last_nonzero_frame = b""
         self._cmd_rx_count = 0
         self._cmd_timeout_count = 0
         self._cmd_saturation_count = 0
@@ -87,9 +107,8 @@ class ChassisDriverNode(Node):
         self._last_rate_sample_count = 0
         self._frame_rate_hz = 0.0
 
-        self._x = 0.0
-        self._y = 0.0
-        self._yaw = 0.0
+        self._raw_pose = PlanarPose()
+        self._imu_pose = PlanarPose()
         self._last_odom_monotonic: Optional[float] = None
 
         self._serial_thread = threading.Thread(
@@ -106,12 +125,12 @@ class ChassisDriverNode(Node):
 
         self.get_logger().info(
             f"Chassis driver started for {self._port} at {self._baudrate} baud; "
-            f"subscribing to {self._cmd_vel_topic}"
+            f"subscribing to {self._cmd_vel_topic}; odometry yaw source: {self._odom_yaw_source}"
         )
 
     def _declare_parameters(self) -> None:
         defaults = {
-            "port": "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00",
+            "port": "auto",
             "baudrate": 115200,
             "serial_timeout_sec": 0.01,
             "serial_write_timeout_sec": 0.1,
@@ -124,6 +143,7 @@ class ChassisDriverNode(Node):
             "base_frame_id": "base_link",
             "imu_frame_id": "imu_link",
             "odom_topic": "/odom",
+            "odom_yaw_source": "wheel",
             "imu_topic": "/imu/data_raw",
             "battery_topic": "/battery_state",
             "diagnostics_topic": "/diagnostics",
@@ -158,6 +178,9 @@ class ChassisDriverNode(Node):
         self._base_frame_id = str(get("base_frame_id"))
         self._imu_frame_id = str(get("imu_frame_id"))
         self._odom_topic = str(get("odom_topic"))
+        self._odom_yaw_source = str(get("odom_yaw_source"))
+        if self._odom_yaw_source not in ("wheel", "imu"):
+            raise ValueError("parameter 'odom_yaw_source' must be 'wheel' or 'imu'")
         self._imu_topic = str(get("imu_topic"))
         self._battery_topic = str(get("battery_topic"))
         self._diagnostics_topic = str(get("diagnostics_topic"))
@@ -280,12 +303,14 @@ class ChassisDriverNode(Node):
     def _serial_worker(self) -> None:
         last_reported_error = None
         command_period = 1.0 / self._cmd_publish_rate_hz
+        last_command_was_nonzero = False
         while not self._stop_event.is_set():
             port = None
             parser = FrameParser()
             try:
+                port_path = self._resolve_serial_port(self._port)
                 port = serial.Serial(
-                    port=self._port,
+                    port=port_path,
                     baudrate=self._baudrate,
                     timeout=self._serial_timeout_sec,
                     write_timeout=self._serial_write_timeout_sec,
@@ -294,7 +319,7 @@ class ChassisDriverNode(Node):
                     self._connected = True
                     self._last_error = ""
                 last_reported_error = None
-                self.get_logger().info(f"Opened chassis serial port {self._port}")
+                self.get_logger().info(f"Opened chassis serial port {port_path}")
                 next_command_time = time.monotonic()
 
                 while not self._stop_event.is_set():
@@ -335,11 +360,24 @@ class ChassisDriverNode(Node):
                             raise serial.SerialTimeoutException(
                                 f"short command write: {written}/{len(command)} bytes"
                             )
+                        nonzero_command = any(command[3:9])
+                        first_nonzero_command = False
                         with self._state_lock:
                             self._cmd_tx_count += 1
+                            if nonzero_command:
+                                first_nonzero_command = self._cmd_nonzero_tx_count == 0
+                                self._cmd_nonzero_tx_count += 1
+                                self._cmd_last_nonzero_frame = command
                             self._cmd_state = command_state
                             self._cmd_last_transmitted_vx = vx_m_s
                             self._cmd_last_transmitted_wz = wz_ros_rad_s
+                        if first_nonzero_command:
+                            self.get_logger().info(
+                                f"First nonzero command written to {port_path}: {command.hex(' ')}"
+                            )
+                        if last_command_was_nonzero and not nonzero_command:
+                            self.get_logger().info(f"Zero-velocity frame written to {port_path}: {command.hex(' ')}")
+                        last_command_was_nonzero = nonzero_command
                         next_command_time = now + command_period
 
             except (serial.SerialException, OSError) as error:
@@ -355,10 +393,13 @@ class ChassisDriverNode(Node):
             finally:
                 if port is not None:
                     try:
-                        # Best-effort stop on orderly shutdown or serial error.
-                        port.write(encode_command_frame(0.0, 0.0, 0.0))
-                    except (serial.SerialException, OSError):
-                        pass
+                        # Retry the stop on orderly shutdown while the serial port is still open.
+                        if self._stop_event.is_set():
+                            self._write_shutdown_stop(port)
+                        else:
+                            port.write(encode_command_frame(0.0, 0.0, 0.0))
+                    except (serial.SerialException, OSError) as error:
+                        self.get_logger().warning(f"Could not write the stop frame before closing serial: {error}")
                     try:
                         port.close()
                     except (serial.SerialException, OSError):
@@ -367,6 +408,56 @@ class ChassisDriverNode(Node):
                     self._connected = False
 
             self._stop_event.wait(self._reconnect_interval_sec)
+
+    @staticmethod
+    def _write_shutdown_stop(port) -> None:
+        command = encode_command_frame(0.0, 0.0, 0.0)
+        successful = False
+        last_error = None
+        for attempt in range(3):
+            if attempt:
+                time.sleep(0.05)
+            try:
+                if port.write(command) != len(command):
+                    raise serial.SerialTimeoutException("short stop-frame write")
+                successful = True
+            except (serial.SerialException, OSError) as error:
+                last_error = error
+        if not successful and last_error is not None:
+            raise last_error
+
+    @staticmethod
+    def _resolve_serial_port(configured_port: str) -> str:
+        if configured_port.strip().lower() != "auto":
+            return configured_port
+
+        stable_candidates = sorted(
+            path for path in glob.glob("/dev/serial/by-id/*") if os.path.exists(path)
+        )
+        fallback_candidates = sorted(
+            set(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        )
+        all_candidates = stable_candidates + fallback_candidates
+        resolved_candidates = {}
+        for path in all_candidates:
+            resolved_candidates.setdefault(os.path.realpath(path), path)
+        if len(resolved_candidates) == 1:
+            resolved_path = next(iter(resolved_candidates))
+            stable_path = next(
+                (path for path in stable_candidates
+                 if os.path.realpath(path) == resolved_path),
+                None,
+            )
+            return stable_path or next(iter(resolved_candidates.values()))
+        if len(resolved_candidates) > 1:
+            raise serial.SerialException(
+                "Multiple serial devices found for port='auto': " +
+                ", ".join(all_candidates) +
+                "; set the chassis port explicitly"
+            )
+        raise serial.SerialException(
+            "No chassis serial device found; connect the chassis or set port:=/dev/ttyUSB0"
+        )
 
     def _command_for_transmit(self, now: float):
         with self._state_lock:
@@ -428,52 +519,49 @@ class ChassisDriverNode(Node):
             dt = received.received_monotonic - self._last_odom_monotonic
         self._last_odom_monotonic = received.received_monotonic
 
+        use_imu_yaw = self._odom_yaw_source == "imu"
+        gyro_z = frame.gyro_rad_s[2]
         if dt is not None and 0.0 < dt <= self._max_integration_dt_sec:
-            # The 2026 manual defines feedback Z rotation as counter-clockwise,
-            # matching ROS REP-103.
-            delta_yaw = frame.wz_rad_s * dt
-            midpoint_yaw = self._yaw + delta_yaw * 0.5
-            self._x += (
-                frame.vx_m_s * math.cos(midpoint_yaw)
-                - frame.vy_m_s * math.sin(midpoint_yaw)
-            ) * dt
-            self._y += (
-                frame.vx_m_s * math.sin(midpoint_yaw)
-                + frame.vy_m_s * math.cos(midpoint_yaw)
-            ) * dt
-            self._yaw = math.atan2(
-                math.sin(self._yaw + delta_yaw), math.cos(self._yaw + delta_yaw)
-            )
+            self._raw_pose.integrate(frame.vx_m_s, frame.vy_m_s, frame.wz_rad_s, dt)
+            if use_imu_yaw:
+                self._imu_pose.integrate(frame.vx_m_s, frame.vy_m_s, gyro_z, dt)
         elif dt is not None and dt > self._max_integration_dt_sec:
             with self._state_lock:
                 self._integration_gap_count += 1
 
-        self._publish_odom(frame, stamp)
+        raw_odom = self._make_odom(frame, stamp, self._raw_pose, frame.wz_rad_s,
+                                   self._odom_twist_variance_wz)
+        self._raw_odom_pub.publish(raw_odom)
+        odom = raw_odom
+        if use_imu_yaw:
+            gyro_variance = self._imu_angular_velocity_variance or self._odom_twist_variance_wz
+            odom = self._make_odom(frame, stamp, self._imu_pose, gyro_z, gyro_variance)
+        self._odom_pub.publish(odom)
         self._publish_imu(frame, stamp)
         self._publish_battery(frame, stamp)
 
-    def _publish_odom(self, frame: FeedbackFrame, stamp) -> None:
+    def _make_odom(self, frame: FeedbackFrame, stamp, pose: PlanarPose,
+                   yaw_rate: float, yaw_rate_variance: float) -> Odometry:
         message = Odometry()
         message.header.stamp = stamp
         message.header.frame_id = self._odom_frame_id
         message.child_frame_id = self._base_frame_id
 
-        message.pose.pose.position.x = self._x
-        message.pose.pose.position.y = self._y
-        message.pose.pose.position.z = 0.0
-        message.pose.pose.orientation.z = math.sin(self._yaw * 0.5)
-        message.pose.pose.orientation.w = math.cos(self._yaw * 0.5)
+        message.pose.pose.position.x = pose.x
+        message.pose.pose.position.y = pose.y
+        message.pose.pose.orientation.z = math.sin(pose.yaw * 0.5)
+        message.pose.pose.orientation.w = math.cos(pose.yaw * 0.5)
         message.pose.covariance = self._planar_covariance(
             self._odom_pose_variance_xy, self._odom_pose_variance_yaw
         )
 
         message.twist.twist.linear.x = frame.vx_m_s
         message.twist.twist.linear.y = frame.vy_m_s
-        message.twist.twist.angular.z = frame.wz_rad_s
+        message.twist.twist.angular.z = yaw_rate
         message.twist.covariance = self._planar_covariance(
-            self._odom_twist_variance_xy, self._odom_twist_variance_wz
+            self._odom_twist_variance_xy, yaw_rate_variance
         )
-        self._odom_pub.publish(message)
+        return message
 
     def _publish_imu(self, frame: FeedbackFrame, stamp) -> None:
         message = Imu()
@@ -529,6 +617,8 @@ class ChassisDriverNode(Node):
             cmd_state = self._cmd_state
             cmd_last_received = self._cmd_last_received_monotonic
             cmd_tx_count = self._cmd_tx_count
+            cmd_nonzero_tx_count = self._cmd_nonzero_tx_count
+            cmd_last_nonzero_frame = self._cmd_last_nonzero_frame
             cmd_rx_count = self._cmd_rx_count
             cmd_timeout_count = self._cmd_timeout_count
             cmd_saturation_count = self._cmd_saturation_count
@@ -609,6 +699,8 @@ class ChassisDriverNode(Node):
             ("cmd_vel_age_s", "unknown" if cmd_age is None else f"{cmd_age:.3f}"),
             ("cmd_vel_received_count", str(cmd_rx_count)),
             ("command_frame_sent_count", str(cmd_tx_count)),
+            ("nonzero_command_frame_sent_count", str(cmd_nonzero_tx_count)),
+            ("last_nonzero_command_frame_hex", cmd_last_nonzero_frame.hex(" ") or "none"),
             ("command_timeout_count", str(cmd_timeout_count)),
             ("command_saturation_count", str(cmd_saturation_count)),
             ("unsupported_command_count", str(cmd_unsupported_count)),
@@ -670,4 +762,5 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()

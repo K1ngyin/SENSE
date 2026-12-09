@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
                     writeArray(out, "depth_ir_distortion_l", params.l_k, 5);
                     writeArray(out, "rgb_distortion_r", params.r_k, 5);
                     out << "\n# Raw SDK extrinsic r2l (right camera to left camera).\n"
-                        << "# Rotation is row-major; translation units are SDK-defined.\n";
+                        << "# Rotation is row-major; OBCameraParams translation is in millimeters.\n";
                     writeArray(out, "r2l_R_row_major", params.r2l_r, 9);
                     writeArray(out, "r2l_t_sdk_units", params.r2l_t, 3);
                     writeDepthToRgbTransform(out, params);

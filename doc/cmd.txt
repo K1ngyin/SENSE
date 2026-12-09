@@ -1,16 +1,28 @@
 ssh ucas@100.84.21.48
 密码：123456
+/home/ucas/project/SENSE
 
-## 远程仓库输入这个命令
-git init
-git config receive.denyCurrentBranch updateInstead
+## 创建终端
+tmux new-session -d -s pi \; split-window -h \; split-window -v \; select-pane -t 0 \; split-window -v \; select-layout tiled \; attach
 
-## 本地配置远程仓库
-git remote add server ssh://ucas@100.84.21.48/home/student/repo.git(替换为你自己的远程仓库地址)
+## 重启终端
+tmux list-panes -a
+tmux respawn-pane -k -t %3
 
-git push server 本地分支名
+## 鼠标操控与关闭桌面息屏
+tmux set -g mouse on
+xset s off
+xset -dpms
+xset s noblank
 
-## 远程仓库同步命令
-git reset --hard
+## 启动远程桌面连接
+tigervncserver :1 -localhost no
 
-sudo poweroff
+## 查看监听状态
+ss -tlnp | grep 5901
+
+## 连接远程VNC桌面
+100.84.21.48:1
+
+## 查看NPU状态
+sudo rk-smi

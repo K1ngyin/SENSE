@@ -1,0 +1,41 @@
+rgbd_odometry:
+  ros__parameters:
+    frame_id: base_link
+    odom_frame_id: visual_odom
+    publish_tf: false
+    publish_null_when_lost: true
+    approx_sync: true
+    approx_sync_max_interval: 0.02
+    sync_queue_size: 30
+    qos: 2
+    qos_camera_info: 2
+    wait_for_transform: 0.2
+    Odom/Strategy: "0"
+    Odom/ResetCountdown: "5"
+    Reg/Force3DoF: "true"
+
+visual_odom_gate:
+  ros__parameters:
+    min_inliers: 20
+    min_inlier_ratio: 0.25
+    min_consecutive_good: 2
+    max_age_sec: 0.4
+    max_interval_sec: 0.6
+    max_linear_speed: 0.45
+    max_yaw_rate: 1.1
+    min_vx_variance: 0.02
+    min_wz_variance: 0.04
+
+ekf_filter_node:
+  ros__parameters:
+    # Fuse only the velocity in child_frame_id, even after the VO origin resets.
+    odom1: /visual/odom_valid
+    odom1_config: [false, false, false,
+                   false, false, false,
+                   true,  false, false,
+                   false, false, true,
+                   false, false, false]
+    odom1_queue_size: 10
+    odom1_twist_rejection_threshold: 3.0
+    smooth_lagged_data: true
+    history_length: 0.5

@@ -2,36 +2,18 @@
 
 读取 STM32 底盘反馈并发布 ROS 2 传感器话题，同时订阅 `/cmd_vel` 并通过同一串口发送速度控制帧。反馈和控制由同一个节点独占串口，避免多个进程争用设备。
 
-## 构建和启动
-
-在已安装 ROS 2 Humble 的计算板上，从工作区根目录执行：
-
-```bash
-source /opt/ros/humble/setup.bash
-rosdep install --from-paths src --ignore-src -r -y
-colcon build --packages-select chassis_driver
-source install/setup.bash
-ros2 launch chassis_driver chassis_driver.launch.py
-```
-
-如果设备路径与配置不同，可通过 ROS 参数覆盖：
-
-```bash
-ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0
-```
-
-确保运行用户有串口设备访问权限。串口监视脚本运行时应先停止它，避免两个进程争用同一串口。
-
 ## 发布话题
 
 | 话题 | 类型 | 内容 |
 |---|---|---|
-| `/odom` | `nav_msgs/msg/Odometry` | STM32 反馈的平面速度及其积分位姿；节点不广播 TF |
+| `/odom` | `nav_msgs/msg/Odometry` | 底盘轮速、选定来源的偏航角速度及其积分位姿 |
+| `/odom_raw` | `nav_msgs/msg/Odometry` | STM32 轮速和轮式偏航角速度的积分，用于对照 |
 | `/imu/data_raw` | `sensor_msgs/msg/Imu` | 三轴加速度与角速度；反馈帧未提供姿态，orientation 标记为不可用 |
 | `/battery_state` | `sensor_msgs/msg/BatteryState` | 电池电压；协议未提供的电量和电流字段标记为未知 |
 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | 串口连接、帧率、校验错误、帧超时、电机标志、命令超时和限幅统计 |
 
 反馈帧没有 STM32 时间戳，消息时间戳使用计算板 ROS 时钟，速度积分间隔使用本地单调时钟。超过 `max_integration_dt_sec` 的间隔不用于位姿积分，并计入诊断信息。
+
 
 ## `/cmd_vel` 控制
 
@@ -41,11 +23,9 @@ ros2 launch chassis_driver chassis_driver.launch.py port:=/dev/ttyUSB0
 
 控制帧依据《L150-C30D SE 避障巡线雷达小车用户手册（2026.10.29）》：11 字节，帧头 `0x7B`，两个预留字节置零，X/Y/Z 三轴目标速度为大端有符号 16 位数，BCC 为前 9 字节异或，帧尾 `0x7D`。线速度和角速度分别按 0.001 m/s、0.001 rad/s 编码。手册定义 Z 轴正方向为逆时针，与 ROS `angular.z` 一致。L150 不支持 Y 轴平移，因此 Y 速度发零。
 
-ROS 控制模式需在小车处于 APP 或 PS2 遥控模式时使用；控制串口为 STM32 的 UART3，主控板经 CH9102 USB 串口连接计算板。反馈帧仍为 24 字节、20 Hz，BCC 对帧头及前 21 个字段异或。陀螺仪角速度换算系数按新版手册为 3755。若串口断开，节点无法发送停止帧；底盘固件侧仍需有串口失联停车保护。初次上电控制前请先架空车轮验证方向和限速。
+ROS 控制模式需在小车处于 APP 或 PS2 遥控模式时使用；控制串口为 STM32 的 UART3，主控板经 CH9102 USB 串口连接计算板。反馈帧仍为 24 字节、20 Hz，BCC 对帧头及前 21 个字段异或。C30D SE 固件以 ±2000°/s 量程输出 ICM45608 的 16 位陀螺仪原始计数，驱动按每计数 `radians(2000) / 32768` 转为 rad/s。若串口断开，节点无法发送停止帧；底盘固件侧仍需有串口失联停车保护。初次上电控制前请先架空车轮验证方向和限速。
 
-### 完整运行示例：前进并向右转
-
-小车先切换到 APP 或 PS2 遥控模式。打开两个终端；每个新终端都需要加载 ROS 2 环境，除非已将 source 命令加入 `~/.bashrc`。
+## 完整运行示例：前进并向右转
 
 终端 A 启动底盘驱动并保持运行：
 
@@ -57,7 +37,7 @@ source install/setup.bash
 ros2 launch chassis_driver chassis_driver.launch.py
 ```
 
-如果驱动节点已经运行，不要再启动第二个实例。终端 B 加载环境并持续发布前进、同时顺时针右转的速度指令：
+终端 B 加载环境并持续发布前进、同时顺时针右转的速度指令：
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -67,11 +47,44 @@ ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.1}, angula
 
 其中 `linear.x: 0.1` 表示前进 0.1 m/s，`angular.z: -0.3` 表示顺时针右转 0.3 rad/s。按终端 B 的 `Ctrl+C` 停止发布后，驱动会在 `cmd_vel_timeout_sec` 超时后持续发送零速度；需要立即停车时可先停止持续发布，再单独发送一次全零 Twist。
 
-简单发布示例如下，停止发布后节点会在超时后归零：
+
+## 轮式里程计与 IMU 动作测试
+
+终端A
 
 ```bash
-ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist \
-  "{linear: {x: 0.1}, angular: {z: 0.0}}"
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix chassis_driver)/share/chassis_driver/rviz/wheel_imu_test.rviz"
 ```
 
-当前默认假设反馈速度按 X 前、Y 横向、Z 旋转表达，`vx/vy` 是编码器反馈速度，电机标志 `0` 表示使能、`1` 表示失能。新版手册定义反馈 Z 轴正方向为逆时针，驱动按该方向发布 `/odom` 并积分 yaw。IMU 轴向仍应结合主控板安装方向和 `imu_link` 外参核对。里程计协方差是初始配置值，需根据实测调参。
+终端B
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 launch chassis_driver wheel_imu_test.launch.py move:=true use_rviz:=false
+```
+
+## 无地图自主探索测试
+
+```bash
+cd ~/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-up-to chassis_driver
+source install/setup.bash
+ros2 launch chassis_driver autonomous_explore_test.launch.py move:=true use_rviz:=false
+```
+
+## 键盘控制测试
+
+```bash
+cd /home/ucas/project/SENSE/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select chassis_driver
+source install/setup.bash
+ros2 launch chassis_driver keyboard_test.launch.py
+```

@@ -14,17 +14,42 @@ def generate_launch_description():
         [
             DeclareLaunchArgument(
                 "port",
-                default_value=(
-                    "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00"
+                default_value="auto",
+                description=(
+                    "Serial device connected to the STM32 chassis; auto selects "
+                    "a unique /dev/serial/by-id, /dev/ttyUSB*, or /dev/ttyACM* device"
                 ),
-                description="Serial device connected to the STM32 chassis",
+            ),
+            DeclareLaunchArgument(
+                "odom_topic",
+                default_value="/odom",
+                description="Odometry topic. The wheel-only reference is published with the _raw suffix.",
+            ),
+            DeclareLaunchArgument(
+                "odom_yaw_source",
+                default_value="imu",
+                choices=["imu", "wheel"],
+                description="Yaw source for odometry: calibrated chassis IMU or STM32 wheel feedback.",
+            ),
+            DeclareLaunchArgument(
+                "cmd_vel_topic",
+                default_value="/cmd_vel",
+                description="Velocity command topic for the chassis driver.",
             ),
             Node(
                 package="chassis_driver",
                 executable="chassis_driver",
                 name="chassis_driver",
                 output="screen",
-                parameters=[config_path, {"port": LaunchConfiguration("port")}],
+                parameters=[
+                    config_path,
+                    {
+                        "port": LaunchConfiguration("port"),
+                        "odom_topic": LaunchConfiguration("odom_topic"),
+                        "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
+                        "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
+                    },
+                ],
             )
         ]
     )

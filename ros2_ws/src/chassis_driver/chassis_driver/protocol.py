@@ -1,6 +1,7 @@
 """Parser and data model for the STM32 chassis feedback frame."""
 
 from dataclasses import dataclass
+import math
 from typing import List
 
 
@@ -8,6 +9,8 @@ FRAME_LEN = 24
 FRAME_HEAD = 0x7B
 FRAME_TAIL = 0x7D
 COMMAND_FRAME_LEN = 11
+# The C30D SE firmware sends signed 16-bit ICM45608 gyro counts at ±2000 deg/s.
+GYRO_RAD_S_PER_COUNT = math.radians(2000.0) / 32768.0
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,7 @@ def decode_frame(frame: bytes) -> FeedbackFrame:
         vy_m_s=_signed_int16_be(frame, 4) / 1000.0,
         wz_rad_s=_signed_int16_be(frame, 6) / 1000.0,
         accel_m_s2=tuple(_signed_int16_be(frame, i) / 1672.0 for i in (8, 10, 12)),
-        gyro_rad_s=tuple(_signed_int16_be(frame, i) / 3755.0 for i in (14, 16, 18)),
+        gyro_rad_s=tuple(_signed_int16_be(frame, i) * GYRO_RAD_S_PER_COUNT for i in (14, 16, 18)),
         battery_v=_unsigned_int16_be(frame, 20) / 1000.0,
     )
 

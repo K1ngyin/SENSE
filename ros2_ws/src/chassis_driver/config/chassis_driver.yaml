@@ -1,6 +1,6 @@
 chassis_driver:
   ros__parameters:
-    port: "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C98180921-if00"
+    port: "auto"
     baudrate: 115200
     serial_timeout_sec: 0.01
     serial_write_timeout_sec: 0.1
@@ -33,4 +33,5 @@ chassis_driver:
 
     # Zero marks IMU covariance as unknown until it has been measured.
     imu_acceleration_variance_m2ps4: 0.0
-    imu_angular_velocity_variance_rad2ps2: 0.0
+    # Initial commissioning value; measure gyro noise while stationary and tune.
+    imu_angular_velocity_variance_rad2ps2: 0.01

@@ -15,6 +15,7 @@ setup(
         (os.path.join("share", package_name), ["package.xml"]),
         (os.path.join("share", package_name, "launch"), glob("launch/*.launch.py")),
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
+        (os.path.join("share", package_name, "rviz"), glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -25,6 +26,8 @@ setup(
     entry_points={
         "console_scripts": [
             "chassis_driver = chassis_driver.serial_driver_node:main",
+            "chassis_motion_test = chassis_driver.motion_test:main",
+            "autonomous_explore = chassis_driver.autonomous_explore:main",
         ],
     },
 )

@@ -1,3 +1,5 @@
+import math
+
 import serial
 
 
@@ -6,6 +8,8 @@ BAUDRATE = 115200
 FRAME_LEN = 24
 FRAME_HEAD = 0x7B
 FRAME_TAIL = 0x7D
+# The C30D SE firmware sends signed 16-bit ICM45608 gyro counts at ±2000 deg/s.
+GYRO_RAD_S_PER_COUNT = math.radians(2000.0) / 32768.0
 
 
 def signed_int16_be(frame, offset):
@@ -35,9 +39,8 @@ def decode_frame(frame):
     if checksum_bcc(frame) != frame[22]:
         raise ValueError("BCC 校验失败")
 
-    # IMU conversions follow the detailed MPU6050 examples in the manual.
     accel = tuple(signed_int16_be(frame, i) / 1672.0 for i in (8, 10, 12))
-    gyro = tuple(signed_int16_be(frame, i) / 3755.0 for i in (14, 16, 18))
+    gyro = tuple(signed_int16_be(frame, i) * GYRO_RAD_S_PER_COUNT for i in (14, 16, 18))
 
     return {
         "motor_flag": frame[1],
