@@ -4,12 +4,15 @@ from launch.actions import DeclareLaunchArgument
 from launch_ros.actions import Node
 from launch.substitutions import LaunchConfiguration
 import os
+import yaml
 
 
 def generate_launch_description():
     config_path = os.path.join(
         get_package_share_directory("chassis_driver"), "config", "chassis_driver.yaml"
     )
+    with open(config_path, encoding="utf-8") as config_file:
+        limits = yaml.safe_load(config_file)["chassis_driver"]["ros__parameters"]
     return LaunchDescription(
         [
             DeclareLaunchArgument(
@@ -36,6 +39,8 @@ def generate_launch_description():
                 default_value="/cmd_vel",
                 description="Velocity command topic for the chassis driver.",
             ),
+            DeclareLaunchArgument("max_linear_x_m_s", default_value=str(limits["max_linear_x_m_s"])),
+            DeclareLaunchArgument("max_angular_z_rad_s", default_value=str(limits["max_angular_z_rad_s"])),
             Node(
                 package="chassis_driver",
                 executable="chassis_driver",
@@ -48,6 +53,8 @@ def generate_launch_description():
                         "odom_topic": LaunchConfiguration("odom_topic"),
                         "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
                         "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
+                        "max_linear_x_m_s": LaunchConfiguration("max_linear_x_m_s"),
+                        "max_angular_z_rad_s": LaunchConfiguration("max_angular_z_rad_s"),
                     },
                 ],
             )

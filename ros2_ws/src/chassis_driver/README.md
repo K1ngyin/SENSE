@@ -88,3 +88,5 @@ colcon build --packages-select chassis_driver
 source install/setup.bash
 ros2 launch chassis_driver keyboard_test.launch.py
 ```
+
+键盘测试默认匹配 STM32 APP 的速度参数：线速度 0.35 m/s、转向量 π/4 rad/s。按 `W/S/A/D` 控制前后左右，`Q/E/Z/C` 为四个斜向（单独按键），空格停止，`X` 或 Ctrl+C 退出。松开按键依靠终端按键重复超时检测。可用 `linear_speed:=0.1 angular_speed:=0.3` 降速测试。按 APP 与 ROS 固件的符号转换，键盘右方向发送正角速度；请架空验证实际转向。仅键盘启动文件调整驱动限幅，其余启动方式保持原有配置。ROS 模式不执行 APP 模式的板端雷达避障叠加；串口或电脑突然失效时固件可能保持最后指令。
