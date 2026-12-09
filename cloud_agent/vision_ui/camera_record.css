@@ -1,0 +1,14 @@
+#camera-record { min-width: 0; }
+.camera-shot { position: relative; margin: 0 16px; background: #15342f; border-radius: 7px; overflow: hidden; }
+.camera-shot img { width: 100%; height: auto; display: block; }
+.camera-shot svg { position: absolute; inset: 0; height: 100%; width: 100%; pointer-events: none; }
+.camera-shot rect { fill: none; stroke: #ffcb43; stroke-width: 3px; }
+.camera-info, .camera-import { padding: 9px 16px 13px; font-size: 12px; }
+.camera-origin, .camera-import p { overflow-wrap: anywhere; color: var(--muted); }
+.camera-info p, .camera-import p { margin: 4px 0; }
+.camera-tally { font-weight: 600; }
+.camera-info label { display: block; margin: 8px 0 3px; }
+.camera-info select { padding: 4px 6px; width: 100%; }
+.camera-import { border-top: 1px solid var(--line); }
+.camera-import button { margin-bottom: 3px; }
+.camera-import .camera-feedback.error { color: #973c32; }

@@ -88,6 +88,12 @@ class MapFeed:
         self._revision = time.time_ns() // 1000
 
     def update_map(self, payload):
+        return self._store_map(payload, archive=False)
+
+    def import_archive(self, payload):
+        return self._store_map(payload, archive=True)
+
+    def _store_map(self, payload, *, archive):
         grid = _header(payload, {"width", "height", "origin", "resolution", "data"})
         width, height = payload["width"], payload["height"]
         if any(type(side) is not int or not 1 <= side <= MAX_SIDE for side in (width, height)) or width * height > MAX_CELLS:
@@ -105,11 +111,13 @@ class MapFeed:
         # Encoding can overlap concurrent publishers. Decide ordering at commit.
         with self._lock:
             current = self._grid
-            if current is not None and grid["stamp"] <= current["stamp"]:
+            if archive:
+                grid["archived"] = True
+            if not archive and current is not None and not current.get("archived") and grid["stamp"] <= current["stamp"]:
                 if grid == current and png == self._png:
                     return {"accepted": True, "revision": self._revision}
                 raise MapConflict("地图时间戳早于当前记录，或与同一时刻的记录冲突。")
-            if current is None or (grid["map_version"], grid["frame_id"]) != (current["map_version"], current["frame_id"]):
+            if archive or current is None or current.get("archived") or (grid["map_version"], grid["frame_id"]) != (current["map_version"], current["frame_id"]):
                 self._pose = None
             self._grid, self._png = grid, png
             self._revision += 1
@@ -121,6 +129,8 @@ class MapFeed:
         with self._lock:
             if self._grid is None:
                 raise MapConflict("请先接入位姿对应的地图。")
+            if self._grid.get("archived"):
+                raise MapConflict("当前显示历史栅格，请先接入实时地图再提交定位。")
             if any(pose[key] != self._grid[key] for key in ("map_version", "frame_id")):
                 raise MapConflict("位姿的地图版本或坐标系与当前地图不一致。")
             if self._pose is not None and pose != self._pose and pose["stamp"] <= self._pose["stamp"]:

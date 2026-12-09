@@ -1,0 +1,119 @@
+{
+  "frame_id": "map",
+  "map_version": "20261209_135553_251469",
+  "model": "yolov8n-rk3588-int8.rknn",
+  "objects": [
+    {
+      "id": 1,
+      "category": "chair",
+      "map_xyz_m": [
+        1.1126,
+        -1.711,
+        0.4014
+      ],
+      "confidence": 0.5402,
+      "observations": 3,
+      "first_stamp_ns": 1796624636583478909,
+      "last_stamp_ns": 1796624645940301654,
+      "keyframe_ids": [
+        35,
+        39,
+        41
+      ]
+    },
+    {
+      "id": 2,
+      "category": "chair",
+      "map_xyz_m": [
+        0.6744,
+        -1.7337,
+        0.4014
+      ],
+      "confidence": 0.5494,
+      "observations": 5,
+      "first_stamp_ns": 1796624649484855486,
+      "last_stamp_ns": 1796624657878978879,
+      "keyframe_ids": [
+        43,
+        45,
+        46,
+        48
+      ]
+    },
+    {
+      "id": 3,
+      "category": "suitcase",
+      "map_xyz_m": [
+        0.6802,
+        -2.386,
+        0.2028
+      ],
+      "confidence": 0.5499,
+      "observations": 3,
+      "first_stamp_ns": 1796624652374893026,
+      "last_stamp_ns": 1796624658911601650,
+      "keyframe_ids": [
+        45,
+        48,
+        49
+      ]
+    },
+    {
+      "id": 5,
+      "category": "suitcase",
+      "map_xyz_m": [
+        7.8584,
+        0.285,
+        0.2209
+      ],
+      "confidence": 0.5107,
+      "observations": 11,
+      "first_stamp_ns": 1796624703927427089,
+      "last_stamp_ns": 1796624727464277917,
+      "keyframe_ids": [
+        75,
+        78,
+        79,
+        80,
+        82,
+        84,
+        87,
+        89
+      ]
+    },
+    {
+      "id": 6,
+      "category": "bottle",
+      "map_xyz_m": [
+        -0.1397,
+        1.6061,
+        0.0711
+      ],
+      "confidence": 0.8342,
+      "observations": 3,
+      "first_stamp_ns": 1796624855928331107,
+      "last_stamp_ns": 1796624856754982290,
+      "keyframe_ids": [
+        170
+      ]
+    },
+    {
+      "id": 8,
+      "category": "suitcase",
+      "map_xyz_m": [
+        0.2709,
+        -2.7449,
+        0.1536
+      ],
+      "confidence": 0.6674,
+      "observations": 3,
+      "first_stamp_ns": 1796624889324221858,
+      "last_stamp_ns": 1796624889683029535,
+      "keyframe_ids": [
+        191,
+        192
+      ]
+    }
+  ],
+  "slam_keyframes": 206
+}

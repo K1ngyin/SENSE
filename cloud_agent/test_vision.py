@@ -80,6 +80,71 @@ class VisionHTTPTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_recorded_scene_end_to_end(self):
+        def post(path, body):
+            code, raw = self.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            return code, json.loads(raw)
+
+        code, state = post("/api/scene/sample", {})
+        self.assertEqual(code, 200)
+        snapshot = state["semantic"]
+        self.assertEqual(snapshot["counts"], {"chair": 2, "suitcase": 3, "bottle": 1})
+        version = snapshot["map_version"]
+
+        def query(instruction, **extra):
+            return post("/api/task", {"mode": "recorded", "instruction": instruction, **extra})
+
+        code, simulated = post("/api/task", {"mode": "simulation", "instruction": "查询小车状态"})
+        self.assertEqual((code, simulated["mode"]), (200, "simulation"))
+        self.assertEqual(post("/api/task", {"mode": "other", "instruction": "查询小车状态"})[0], 400)
+        code, receipt = query("椅子在哪里", map_version=version, frame_revision=0)
+        self.assertEqual(code, 200)
+        self.assertEqual([o["id"] for o in receipt["data"]["objects"]], [1, 2])
+        self.assertEqual(query("椅子在哪里", map_version="another-run")[0], 409)
+        self.assertEqual(query("镜头里有几把椅子")[1]["status"], "NO_DATA")
+        self.assertEqual(query("前往第三排")[1]["status"], "NAVIGATION_UNAVAILABLE")
+        stop = {"row": 3, "side": "left", "x": 1.0, "y": 1.5, "yaw": 0.0, "label": "第三排左侧", "stop_id": "L3"}
+        points = {"map_version": version, "frame_id": "map", "stops": [stop]}
+        self.assertEqual(post("/api/scene/waypoints", {**points, "map_version": "other"})[0], 409)
+        self.assertEqual(post("/api/scene/waypoints", {**points, "stops": [stop, stop]})[0], 400)
+        self.assertEqual(post("/api/scene/waypoints", points)[0], 200)
+        code, receipt = query("去第三排左侧过道")
+        self.assertEqual((code, receipt["status"], receipt["data"]["stops"]), (200, "PREVIEW_ONLY", [stop]))
+        self.assertEqual(query("去第三排右侧")[1]["status"], "NOT_FOUND")
+        self.assertEqual(query("取消去第三排")[1]["status"], "NAVIGATION_UNAVAILABLE")
+        code, new = post("/api/scene/semantic", {"map_version": "new-run", "frame_id": "map", "objects": []})
+        self.assertEqual(code, 200)
+        self.assertIsNone(new["waypoints"])
+        self.assertGreater(new["revision"], state["revision"])
+
+    def test_camera_latest_revision_and_archive_grid(self):
+        def post(path, body):
+            code, raw = self.request("POST", path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            return code, json.loads(raw)
+
+        body = {"image": example()["image"], "image_name": "sample.png"}
+        code, state = post("/api/scene/frame", body)
+        self.assertEqual(code, 200)
+        revision = state["frame"]["revision"]
+        path = "/api/scene/frame/image?revision=" + str(revision)
+        self.assertEqual(self.request("GET", path)[1][:2], b"\xff\xd8")
+        self.assertEqual(post("/api/scene/frame", {**body, "report": "bad"})[0], 400)
+        self.assertEqual(self.request("GET", path)[0], 200)
+        post("/api/scene/frame", body)
+        self.assertEqual(self.request("GET", path)[0], 409)
+        self.assertEqual(post("/api/task", {"mode": "recorded", "instruction": "镜头里有什么", "frame_revision": revision})[0], 409)
+
+        grid = {"map_version": "run", "frame_id": "map", "stamp": "2026-12-09T12:00:00Z",
+                "width": 2, "height": 2, "origin": {"x": 0, "y": 0, "yaw": 0}, "resolution": 0.05,
+                "data": [-1, 0, 100, 0]}
+        self.assertEqual(post("/api/map", grid)[0], 200)
+        old = {**grid, "stamp": "2026-12-08T10:00:00Z"}
+        self.assertEqual(post("/api/map", old)[0], 409)
+        self.assertEqual(post("/api/map/archive", old)[0], 200)
+        state = json.loads(self.request("GET", "/api/map")[1])
+        self.assertTrue(state["grid"]["archived"])
+        self.assertIsNone(state["pose"])
+
     def test_status_does_not_send_an_image(self):
         provider = {"id": "codex", "label": "Codex", "available": True, "detail": ""}
         with patch.object(vision.vision_providers, "provider_status", return_value=[provider]), \

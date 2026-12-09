@@ -17,7 +17,7 @@ import webbrowser
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from . import map_feed, vision_providers, workbench
+from . import map_feed, scene_store, vision_providers, workbench
 
 
 UI = Path(__file__).with_name("vision_ui")
@@ -27,6 +27,9 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
           "/map.js": ("map.js", "text/javascript; charset=utf-8"),
           "/map.css": ("map.css", "text/css; charset=utf-8"),
+          "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
+          "/camera_record.js": ("camera_record.js", "text/javascript; charset=utf-8"),
+          "/camera_record.css": ("camera_record.css", "text/css; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_BODY = 4 * ((MAX_IMAGE + 2) // 3) + 8192
@@ -108,7 +111,7 @@ def load_sample_report(path, original):
 class VisionServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port=8765, sample=None, snapshot=None, sample_report=None):
+    def __init__(self, port=8765, sample=None, snapshot=None, sample_report=None, semantic_map=None):
         self.snapshot = workbench.load_snapshot(snapshot) if snapshot is not None else None
         self.sample = None
         self.sample_report = None
@@ -123,10 +126,27 @@ class VisionServer(ThreadingHTTPServer):
         self.job = threading.BoundedSemaphore(1)
         self.task_job = threading.BoundedSemaphore(1)
         self.map_job = threading.BoundedSemaphore(2)
+        self.scene_job = threading.BoundedSemaphore(1)
         self.map_feed = map_feed.MapFeed()
+        self.scene = scene_store.SceneStore()
+        if semantic_map is not None:
+            with Path(semantic_map).open("rb") as source:
+                raw = source.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                raise ValueError("语义地图文件须小于等于 4 MiB。")
+            self.scene.import_semantic(json.loads(raw))
         super().__init__(("127.0.0.1", port), Handler)
         port = self.server_port
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def run_instruction(self, body):
+        if isinstance(body, dict) and "mode" in body:
+            if body["mode"] == "recorded":
+                return self.scene.query(body)
+            if body["mode"] != "simulation":
+                raise ValueError("请选择实测记录或模拟演练。")
+            body = {key: value for key, value in body.items() if key != "mode"}
+        return workbench.run_demo_instruction(body)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -179,6 +199,18 @@ class Handler(BaseHTTPRequestHandler):
                             "sample_report_available": self.server.sample_report is not None})
         elif path == "/api/workspace":
             self.json(200, workbench.workspace_info(self.server.snapshot, self.server.map_feed.state()))
+        elif path == "/api/scene":
+            self.json(200, self.server.scene.state())
+        elif path == "/api/scene/version":
+            self.json(200, {"revision": self.server.scene.state()["revision"]})
+        elif path == "/api/scene/frame/image":
+            revision = re.fullmatch(r"revision=([0-9]{1,16})", url.query)
+            if not revision:
+                return self.json(400, {"error": "请提供相机画面版本。"})
+            jpeg = self.server.scene.frame_image(int(revision[1]))
+            if jpeg is None:
+                return self.json(409, {"error": "相机画面已更换，请刷新。"})
+            self.send_data(200, "image/jpeg", jpeg)
         elif path == "/api/map":
             self.json(200, self.server.map_feed.state())
         elif path == "/api/map/image":
@@ -203,9 +235,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request():
             return
         routes = {
-            "/api/task": (self.server.task_job, 32_768, workbench.run_demo_instruction),
+            "/api/task": (self.server.task_job, 32_768, self.server.run_instruction),
+            "/api/scene/semantic": (self.server.scene_job, 4 * 1024 * 1024, self.server.scene.import_semantic),
+            "/api/scene/waypoints": (self.server.scene_job, 512 * 1024, self.server.scene.import_waypoints),
+            "/api/scene/sample": (self.server.scene_job, 1024, self.server.scene.import_sample),
+            "/api/scene/frame": (self.server.scene_job, 12 * 1024 * 1024, self.server.scene.import_frame),
             "/api/analyze": (self.server.job, MAX_BODY, lambda body: vision_providers.analyze(*parse_input(body))),
             "/api/map": (self.server.map_job, 6 * 1024 * 1024, self.server.map_feed.update_map),
+            "/api/map/archive": (self.server.map_job, 6 * 1024 * 1024, self.server.map_feed.import_archive),
             "/api/map/pose": (self.server.map_job, 8192, self.server.map_feed.update_pose),
         }
         if self.path not in routes:
@@ -248,10 +285,11 @@ def main():
     parser.add_argument("--sample", type=Path, help="可选本地 RGB 样片；由用户点击后分析")
     parser.add_argument("--snapshot", type=Path, help="可选本机保存的 ROS 2 巡检 JSON")
     parser.add_argument("--sample-report", type=Path, help="可选与本机样片匹配的历史模型回执")
+    parser.add_argument("--semantic-map", type=Path, help="启动时导入 sense_slam 导出的 semantic_map.json")
     parser.add_argument("--open", action="store_true", help="启动后打开浏览器")
     args = parser.parse_args()
     try:
-        with VisionServer(args.port, args.sample, args.snapshot, args.sample_report) as server:
+        with VisionServer(args.port, args.sample, args.snapshot, args.sample_report, args.semantic_map) as server:
             url = f"http://127.0.0.1:{server.server_port}/"
             print(url, flush=True)
             if args.open:

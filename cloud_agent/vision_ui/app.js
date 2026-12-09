@@ -89,6 +89,7 @@ async function readStatus() {
     if (data.sample_available) {
       const overviewPhoto = el("overview-sample");
       overviewPhoto.onload = () => {
+        if (el("sample-tag").dataset.frameSource) return;
         overviewPhoto.hidden = false;
         el("sample-empty").hidden = true;
         el("sample-tag").textContent = "历史样片";
@@ -164,6 +165,13 @@ async function chooseImage(load, name, isSample = false) {
 
 function pickFile(file) {
   if (file) chooseImage(() => Promise.resolve(file), file.name);
+}
+
+function openFrameForAnalysis(blob, name) {
+  if (state.busy) return false;
+  location.hash = "vision";
+  chooseImage(() => Promise.resolve(blob), name);
+  return true;
 }
 
 function dataURL(blob) {

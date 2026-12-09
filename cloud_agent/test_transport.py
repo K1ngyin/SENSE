@@ -101,6 +101,18 @@ class TransportTests(unittest.TestCase):
                 with serve_gateway(**args, port=0):
                     self.fail("invalid endpoint configuration accepted")
 
+    def test_oversized_request_replies_before_upload(self):
+        self.start_endpoint()
+        client = http.client.HTTPConnection(*self.broker.address, timeout=1)
+        self.addCleanup(client.close)
+        client.request("POST", "/v1/poll", headers={
+            "Authorization": "Bearer test-token", "Content-Type": "application/json",
+            "Content-Length": str(MAX_BODY + 1),
+        })
+        response = client.getresponse()
+        self.assertEqual(response.status, 413)
+        self.assertEqual(json.loads(response.read()), {"error": "body too large"})
+
 
 if __name__ == "__main__":
     unittest.main()

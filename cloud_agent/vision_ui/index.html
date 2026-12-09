@@ -8,9 +8,12 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/map.css">
+  <link rel="stylesheet" href="/camera_record.css">
   <script src="/app.js" defer></script>
   <script src="/dashboard.js" defer></script>
   <script src="/map.js" defer></script>
+  <script src="/camera_record.js" defer></script>
+  <script src="/scene.js" defer></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -37,16 +40,26 @@
   </header>
   <main>
     <section id="view-overview" class="page-view" aria-labelledby="overview-title">
-      <div class="intro page-heading"><h1 id="overview-title">机器人任务工作台</h1><p>在模拟环境试运行指令，查看香橙派的场景与巡检记录。</p></div>
+      <div class="intro page-heading scene-heading">
+        <div><h1 id="overview-title">机器人任务工作台</h1><p>查询教室物体，在地图上查看位置，核对相机观测。</p></div>
+        <div class="scene-actions">
+          <button id="scene-sample" type="button" class="scene-primary">载入板端样例</button>
+          <button id="scene-import" type="button" class="scene-secondary">导入语义地图</button>
+          <input id="scene-file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p id="scene-feedback" class="scene-feedback" role="status" hidden></p>
       <div class="workspace-error" role="alert" hidden><span>工作台数据未加载。</span> <button type="button" class="retry-workspace quiet">重新连接</button></div>
       <div class="command-grid">
         <article class="command-card">
-          <div class="command-head"><h2><svg class="icon"><use href="#terminal-icon"/></svg>任务指令</h2><span class="sim-pill">模拟模式</span></div>
+          <div class="command-head"><h2><svg class="icon"><use href="#terminal-icon"/></svg>任务指令</h2>
+            <select id="task-mode" aria-label="任务数据来源"><option value="recorded">实测记录</option><option value="simulation">模拟演练</option></select>
+          </div>
           <form id="task-form">
             <label for="task-input">让机器人做什么？</label>
-            <textarea id="task-input" rows="2" maxlength="300" placeholder="例如：探索会议室，找到会议桌并到桌旁" required></textarea>
+            <textarea id="task-input" rows="2" maxlength="300" placeholder="例如：这次地图里有几把椅子？" required></textarea>
             <div id="presets" class="presets" aria-label="可试用的指令"></div>
-            <div class="command-foot"><p id="task-help">模拟任务在本机执行。</p><button type="submit" id="run-task" disabled>运行模拟<svg class="icon"><use href="#arrow-icon"/></svg></button></div>
+            <div class="command-foot"><p id="task-help">可载入板端样例或导入自己的建图记录。</p><button type="submit" id="run-task" disabled><span id="run-label">查询记录</span><svg class="icon"><use href="#arrow-icon"/></svg></button></div>
           </form>
         </article>
         <article class="panel receipt-panel">
@@ -58,21 +71,21 @@
       <div class="monitor-grid">
         <article class="panel monitor map-panel" id="map-panel" aria-labelledby="map-heading">
           <div class="panel-head">
-            <h2 id="map-heading"><svg class="icon"><use href="#map-icon"/></svg>教室实时地图</h2>
+            <h2 id="map-heading"><svg class="icon"><use href="#map-icon"/></svg>教室地图</h2>
             <div class="map-actions">
               <span id="map-status" class="badge pending" role="status">正在连接</span>
               <button id="map-expand" type="button" class="quiet" aria-controls="map-stage" aria-expanded="false">展开视图</button>
             </div>
           </div>
           <div id="map-stage" class="map-stage">
-            <canvas hidden id="map-canvas" role="img" aria-label="二维占据栅格与小车朝向"></canvas>
+            <canvas hidden id="map-canvas" role="img" aria-label="二维地图，可从下方物体列表选择标记"></canvas>
             <div id="map-empty" class="map-placeholder">
               <span class="empty-map-icon"><svg class="icon"><use href="#map-icon"/></svg></span>
-              <strong id="map-placeholder-title">等待首帧地图</strong>
-              <p id="map-placeholder-text">建图端接入后，这里会自动显示教室平面图。</p>
+              <strong id="map-placeholder-title">尚未载入地图</strong>
+              <p id="map-placeholder-text">载入板端样例查看物体位置，或接入占据栅格查看教室平面。</p>
             </div>
           </div>
-          <div class="map-legend" aria-label="地图图例">
+          <div id="grid-legend" class="map-legend" aria-label="栅格地图图例" hidden>
             <span><i class="free"></i>空闲</span><span><i class="occupied"></i>占据</span>
             <span><i class="unknown"></i>未知</span><span><i class="robot"></i>小车朝向</span>
           </div>
@@ -80,12 +93,22 @@
             <p id="map-meta">数据源：建图端二维占据栅格</p>
             <p id="map-notice" role="status" hidden></p>
             <p id="map-pose">小车位姿待接入</p>
+            <button id="grid-import" type="button" class="quiet">导入占据栅格 JSON</button>
+            <input id="grid-file" type="file" accept=".json,application/json" hidden>
+            <button id="stops-import" type="button" class="quiet">导入过道停靠点 JSON</button>
+            <input id="stops-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <div class="scene-objects" id="scene-objects" hidden>
+            <div class="scene-list-head"><h3>地图物体</h3><span id="scene-count"></span></div>
+            <div id="scene-list" class="scene-list" role="group" aria-label="选择地图物体"></div>
+            <p id="object-details" class="object-details" aria-live="polite"></p>
           </div>
         </article>
         <article class="panel monitor">
           <div class="panel-head"><h2><svg class="icon"><use href="#image-icon"/></svg>相机画面</h2><span id="sample-tag" class="badge pending">实时流待接入</span></div>
-          <div class="sample-preview"><img id="overview-sample" alt="本机保存的历史 RGB 样片" hidden><div id="sample-empty"><svg class="icon"><use href="#image-icon"/></svg><strong>等待相机画面</strong></div></div>
-          <div class="monitor-caption caption-action"><span id="sample-description">可上传单张 RGB 照片。</span><a class="text-link" href="#vision">图像识别 ↗</a></div>
+          <div class="sample-preview" data-camera-sample><img id="overview-sample" alt="本机保存的历史 RGB 样片" hidden><div id="sample-empty"><svg class="icon"><use href="#image-icon"/></svg><strong>等待相机画面</strong></div></div>
+          <div class="monitor-caption caption-action" data-camera-sample><span id="sample-description">可上传单张 RGB 照片。</span><a class="text-link" href="#vision">图像识别 ↗</a></div>
+          <div id="camera-record"></div>
         </article>
         <article class="panel monitor history-card">
           <div class="panel-head"><h2><svg class="icon"><use href="#results-icon"/></svg>板端巡检</h2><span class="badge">历史记录</span></div>

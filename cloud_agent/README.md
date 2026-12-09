@@ -2,16 +2,44 @@
 
 ## 机器人云端 Agent 工作台
 
-在自己的电脑上即可演示任务编排和图片问答。任务区调用仓库里的内存模拟器，每次请求独立开始。选择预设或输入支持的指令，可以查看每一步调用的工具和最终回执；模拟运行只在本机执行。图像识别区使用你选定的图片和模型回答“画面里有什么”，并列出可见物体、数量、依据及不确定之处。
+在电脑上启动工作台，就可以用香橙派已有的建图记录回答“这次地图里有什么”“椅子在哪里”。默认的「实测记录」模式按地图或同帧 YOLO 检测清单查询，离线可用。选择「模拟演练」可以独立演练多步任务。图像识别页可用所选模型分析照片，给出物体、数量和识别依据。
 
 在 **Windows 本机**的 SENSE 仓库根目录执行以下命令。已有 Pillow 的电脑可以直接执行第二行。
 
 ```powershell
 python -m pip install -r cloud_agent/requirements-vision.txt
-python -m cloud_agent.vision --open
+python -m cloud_agent.vision --semantic-map cloud_agent/samples/semantic_map.json --open
 ```
 
-浏览器打开 http://127.0.0.1:8765/ 。先运行一条模拟任务，查看工具调用记录。图像识别支持选择或拖入 JPEG/PNG（最大 8 MiB），点击识别后才会将图片和问题发送给所选服务。服务会校正图片方向、移除元数据并缩放过大的图片。网页监听本机回环地址。
+打开[本机工作台](http://127.0.0.1:8765/)，在「任务总览」输入 **椅子在哪里**，点「查询记录」。回执会列出两把椅子，可分别点选查看编号和地图坐标。内置样本来自香橙派在 2026-12-09 保存的语义地图，版本为 `20261209_135553_251469`，含 206 个 SLAM 关键帧和 6 个合并后的物体（椅子 2 个、行李箱 3 个、瓶子 1 个）。导入随时可以重复，服务重启后需要重新加载数据或传入启动参数。
+
+### 用自己的数据演示
+
+| 想演示的功能 | 操作 | 如何核对 |
+|---|---|---|
+| 教室有哪些物体 | 点「导入语义地图」，选择视觉建图端导出的 `semantic_map.json`，查询“这次地图里有什么” | 统计单位是地图物体，同一个物体可有多次观测。查询黑板、桌子等未记录类别时，回执会显示匹配数为零。 |
+| 在平面图上找物体 | 在「教室地图」导入同次建图的占据栅格 JSON，再点椅子编号 | 同版本且同坐标系时才叠加。单独加载语义数据时可以按米查看物体相对位置，墙体和可走区域须由栅格提供。 |
+| 查看某一帧识别了什么 | 从「相机画面」同时选中同名的 `*.detected.jpg` 和 `*.detections.json`，查询“镜头里有几把椅子” | 核对这一帧的检测数、类别、置信度和框。只有图像时可查看画面，补入对应检测清单后才可统计。 |
+| 用视觉模型分析照片 | 在回放卡片点「用此帧进行图像识别」，或在「图像识别」选择 JPEG/PNG（最大 8 MiB）。输入问题，选择模型，点击「开始识别」 | 选择文件和浏览历史记录都在本机完成，开始识别时才提交图像和问题。 |
+| 预览去第三排的目标 | 导入对应版本的语义地图，再点「导入过道停靠点 JSON」，输入“去第三排左侧过道” | 回执列出已标注的停靠点，点击可查看位置。实车到达须另验导航与动作回执。 |
+
+停靠点由建图/导航同学现场确认。以下仅为文件格式示例，请把版本、编号、位置、朝向换为实测值。位置单位为米，朝向单位为弧度，`side` 取 `left`、`right` 或 `center`。切换语义地图版本时旧停靠点会清空。
+
+```json
+{"map_version":"example-classroom","frame_id":"map","stops":[{"stop_id":"row3-left","label":"第三排左侧过道","row":3,"side":"left","x":1.2,"y":2.1,"yaw":0.0}]}
+```
+
+### 从归档建图生成网页栅格
+
+向建图同学取得同一次、已关闭的运行目录，包括原始 `semantic_map.json` 及其 `slam_database` 所指的 RTAB-Map 数据库。将副本放在电脑上，执行下列命令，再从「教室地图」导入生成的 JSON。输出使用新文件名。仓库内的语义样本只含物体和观测信息。
+
+```powershell
+python -m cloud_agent.saved_grid "D:/SENSE-data/run" "D:/SENSE-data/classroom-grid.json"
+```
+
+工具读取数据库已保存的二维占据栅格、分辨率和原点，默认采用该次运行最后关键帧的采集时间。有明确的 ROS 采集时间时可加 `--stamp 2026-12-09T05:55:00Z`。网页会标记归档来源。[RTAB-Map 数据库格式](https://github.com/introlab/rtabmap/blob/master/corelib/src/DBDriverSqlite3.cpp) · [栅格压缩格式](https://github.com/introlab/rtabmap/blob/master/corelib/src/Compression.cpp)
+
+### 图像识别服务
 
 | 识别方式 | 本机准备 | 使用场景 |
 |---|---|---|
@@ -34,13 +62,24 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 
 ### 接入实时建图
 
-任务总览的「教室实时地图」显示二维占据栅格，点「展开视图」可放大查看。浏览器在页面可见时约每 2 秒查询状态，栅格图只在版本变化时重新获取。地图采集时间超过 30 秒会标为「上次地图」，位姿超过 10 秒或落在地图外会隐藏车头箭头。显示时间以采集设备与浏览器时钟已同步为前提。服务只在内存中保留最新数据，重启后等待首次推送。
+任务总览的「教室地图」支持二维占据栅格，点「展开视图」可放大查看。浏览器在页面可见时轮询最新状态，栅格图只在修订号变化时重新获取。地图采集时间超过 30 秒会标为「上次地图」，位姿超过 10 秒或落在地图外会隐藏车头箭头。显示时间以采集设备与浏览器时钟已同步为前提。
 
 转发程序需能访问工作台的回环地址。若程序运行在 Windows 本机，目标为 `http://127.0.0.1:8765`。若程序运行在香橙派，可在 Windows 通过组内已核验的 SSH 连接建立反向端口转发，例如 `ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18765:127.0.0.1:8765 用户名@香橙派地址`。此时板端转发程序向 `http://127.0.0.1:18765` 提交数据。
+
+团队具备 ROS 2 Humble、Pillow、此分支代码和可访问的 ROS 话题后，在 ROS 终端的仓库根目录运行下面的只读转发器。将 `RUN_VERSION` 替换为本次语义发布中的真实版本。转发器订阅 `/semantic_map/objects`、`/map` 和 `/semantic_map/rgb_detections`。加 `--with-pose` 后尝试读取栅格采集时刻从 map 到 base_link 的 TF。带框图像能在网页显示，逐帧数量需另提供同帧结构化检测。若本机工作台使用其他端口，调整 SSH 转发目的端口及 `--workbench-port`。
+
+```bash
+python3 -m cloud_agent.ros_scene_bridge --map-version RUN_VERSION --port 18765 --workbench-port 8765 --with-pose
+```
 
 | 方向 | 接口 | 内容 |
 |---|---|---|
 | 建图程序 → 工作台 | `POST /api/map` | 每次提交完整栅格，含 `map_version, frame_id, stamp, width, height, resolution, origin, data` |
+| 归档 → 工作台 | `POST /api/map/archive` | 同一栅格格式，保留原始采集时间，按归档展示 |
+| 语义建图 → 工作台 | `POST /api/scene/semantic` | 板端导出的语义地图对象，含 `map_version, frame_id, objects` |
+| 感知 → 工作台 | `POST /api/scene/frame` | `image` 为图片 data URL，可搭配 `image_name, report_name, report`（同帧检测 JSON） |
+| 导航 → 工作台 | `POST /api/scene/waypoints` | 上述按地图版本标注的过道停靠点 JSON |
+| 网页读取 | `GET /api/scene`、`GET /api/scene/version` | 读取当前语义记录、帧、停靠点，或只检查修订号 |
 | 定位程序 → 工作台 | `POST /api/map/pose` | 可选，含 `map_version, frame_id, stamp, x, y, yaw`。只发送定位有效且已变换到地图坐标系的位姿 |
 | 网页读取 | `GET /api/map` | 返回 `grid` 和 `pose`，缺失项为 `null`。地图元数据中的 `revision` 标识当前栅格图 |
 | 网页读取 | `GET /api/map/image?revision=…` | 返回对应版本 PNG。如果版本刚刚变化，返回 HTTP 409，网页重新取得当前版本 |
@@ -68,7 +107,7 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 | 物体与排号 | 两人共同确认教室前方、排号来源、物体 ID 和过道停靠点，全部绑定地图版本 | 查询“第三排左侧”时能返回现场可指认的唯一目标，或列出候选 |
 | 真实任务和进度 | 板端 Gateway 接好本地导航，提供接受、途中、到达、阻塞、取消及停止回执 | 先独立验证实车，再接入网页，按同一任务编号核对全过程 |
 
-网页的 `GET /api/workspace` 提供历史巡检摘要、数据接入状态和任务预设，`POST /api/task` 接受 `{"instruction":"…"}`，返回标为 `simulation` 的工具调用记录。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。地图与位姿可分别接入，缺少数据的区域会显示相应提示。
+网页的 `GET /api/workspace` 提供历史巡检摘要、接入清单和模拟预设。`POST /api/task` 发送 `{"mode":"recorded","instruction":"椅子在哪里"}` 可查询已导入的证据。指定 `"mode":"simulation"` 可查看模拟工具调用记录，旧客户端省略模式时沿用模拟接口。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。
 
 课程把 **12 月 16 日的检查点**定为“云端任务请求与机器人端的基础交互”。建议先展示一句“查询小车状态”取得带时间的实机回执，再展示“探索会议室，找到会议桌并到桌旁”的多步任务。验收记录要写明回执来自香橙派、软件模拟器，还是开发电脑。项目方案另列完整语义导航、安全降级等五个实施阶段。[第一周概要](../doc/课程文档/第一周.md) · [项目方案](../doc/plan.md) · [硬件接入步骤](../doc/流程记录.md)
 

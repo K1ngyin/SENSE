@@ -197,22 +197,40 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(wire)
 
+    def _reject_before_body(self, code, message):
+        self.close_connection = True
+        self._reply(code, {"error": message})
+        self.wfile.flush()
+        # Closing with unread request bytes can reset TCP and lose the response
+        # on Windows. Drain briefly after replying, even if the length is invalid.
+        deadline = time.monotonic() + 0.25
+        remaining = 2 * MAX_BODY
+        while remaining:
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                break
+            self.connection.settimeout(wait)
+            chunk = self.rfile.read1(min(8192, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def do_POST(self):
         auth = self.headers.get_all("Authorization", [])
         if len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), self.server.bearer):
-            return self._reply(401, {"error": "unauthorized"})
+            return self._reject_before_body(401, "unauthorized")
         if self.path not in ("/v1/poll", "/v1/result"):
-            return self._reply(404, {"error": "unknown endpoint"})
+            return self._reject_before_body(404, "unknown endpoint")
         if self.headers.get_content_type() != "application/json":
-            return self._reply(415, {"error": "use application/json"})
+            return self._reject_before_body(415, "use application/json")
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
-            return self._reply(400, {"error": "one Content-Length required"})
+            return self._reject_before_body(400, "one Content-Length required")
         if not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 8:
-            return self._reply(400, {"error": "invalid content length"})
+            return self._reject_before_body(400, "invalid content length")
         size = int(lengths[0])
         if size > MAX_BODY:
-            return self._reply(413, {"error": "body too large"})
+            return self._reject_before_body(413, "body too large")
         try:
             raw = self.rfile.read(size)
             body = json.loads(raw.decode("utf-8"), object_pairs_hook=_object)
