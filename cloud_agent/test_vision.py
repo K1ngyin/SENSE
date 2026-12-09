@@ -123,16 +123,24 @@ class VisionHTTPTests(unittest.TestCase):
             return code, json.loads(raw)
 
         body = {"image": example()["image"], "image_name": "sample.png"}
+        before = json.loads(self.request("GET", "/api/scene/version")[1])["revision"]
         code, state = post("/api/scene/frame", body)
         self.assertEqual(code, 200)
         revision = state["frame"]["revision"]
+        delta_url = f"/api/scene/version?after={before}"
+        self.assertEqual(json.loads(self.request("GET", delta_url)[1]), {"revision": revision, "frame": state["frame"]})
+        self.assertEqual(json.loads(self.request("GET", f"/api/scene/version?after={revision}")[1]), {"revision": revision})
+        self.assertEqual(self.request("GET", "/api/scene/version?after=bad")[0], 400)
         path = "/api/scene/frame/image?revision=" + str(revision)
         self.assertEqual(self.request("GET", path)[1][:2], b"\xff\xd8")
         self.assertEqual(post("/api/scene/frame", {**body, "report": "bad"})[0], 400)
         self.assertEqual(self.request("GET", path)[0], 200)
-        post("/api/scene/frame", body)
+        minimal = {"Content-Type": "application/json", "Prefer": "return=minimal"}
+        self.assertEqual(self.request("POST", "/api/scene/frame", json.dumps(body).encode(), minimal), (204, b""))
         self.assertEqual(self.request("GET", path)[0], 409)
         self.assertEqual(post("/api/task", {"mode": "recorded", "instruction": "镜头里有什么", "frame_revision": revision})[0], 409)
+        self.assertEqual(post("/api/scene/sample", {})[0], 200)
+        self.assertNotIn("frame", json.loads(self.request("GET", delta_url)[1]))
 
         grid = {"map_version": "run", "frame_id": "map", "stamp": "2026-12-09T12:00:00Z",
                 "width": 2, "height": 2, "origin": {"x": 0, "y": 0, "yaw": 0}, "resolution": 0.05,

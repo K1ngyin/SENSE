@@ -20,6 +20,7 @@ class SceneStore:
         self._jpeg = None
         self._waypoints = None
         self._serial = time.time_ns() // 1000
+        self._context_revision = self._serial
 
     def _state(self):
         # Published dictionaries are replaced, never edited in place.
@@ -30,6 +31,13 @@ class SceneStore:
         with self._lock:
             return self._state()
 
+    def version(self, after=None):
+        with self._lock:
+            result = {"revision": self._serial}
+            if after is not None and self._context_revision <= after < self._serial:
+                result["frame"] = self._frame
+            return result
+
     def import_semantic(self, body):
         semantic = scene_records.parse_semantic_map(body)
         with self._lock:
@@ -37,6 +45,7 @@ class SceneStore:
                 self._waypoints = None
             self._semantic = semantic
             self._serial += 1
+            self._context_revision = self._serial
             return self._state()
 
     def import_waypoints(self, body):
@@ -46,6 +55,7 @@ class SceneStore:
                 raise MapConflict("请先载入停靠点对应版本的语义地图。")
             self._waypoints = points
             self._serial += 1
+            self._context_revision = self._serial
             return self._state()
 
     def import_sample(self, body):

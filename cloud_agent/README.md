@@ -60,6 +60,25 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 
 离线自动化测试使用测试回执；在页面中发起的识别使用所选模型实际返回的数据。[Codex 非交互运行](https://developers.openai.com/codex/noninteractive/) · [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)
 
+### 只看相机实时画面
+
+已有相机节点发布彩色图时，可以直接预览，SLAM 和 YOLO 均可稍后接入。在 **Windows 本机**的 SENSE 仓库根目录运行下面的命令，替换为组内已核验的 SSH 地址。示例使用本机已启动的 8771 端口。若按本文开头的默认命令启动工作台，请改成 8765。
+
+```powershell
+python -m cloud_agent.camera_link 用户名@板子地址 --port 8771
+```
+
+SSH 提示密码时在本机终端输入，保持该窗口打开。进入工作台的「任务总览 → 相机画面」，观察画面与采集时间是否连续更新。默认订阅 `/camera/color/image_raw`，每秒最多转发两帧。需要 YOLO 叠框时，按 Ctrl+C 结束本次预览，再在原命令末尾加 `--topic /semantic_map/rgb_detections`。实时预览只在电脑和板子之间传输，图片问答由操作者在「图像识别」中单独发起。
+
+连接使用已核验的 SSH 主机密钥，脚本在板端内存中运行。板端需要 ROS 2 Humble 和 Pillow 或 OpenCV + NumPy。若窗口显示等待相机数据，可在已连接板子的 ROS 终端先查看发布者：
+
+```bash
+source /opt/ros/humble/setup.bash
+ros2 topic info /camera/color/image_raw
+```
+
+若该话题没有发布者，由相机负责人启动已有驱动即可。若已有发布者但未收到帧，核对驱动和订阅者的 ROS 域设置，以及相机是否持续输出。关闭预览窗口或按 Ctrl+C 后，网页会保留最后一帧并显示其状态。[相机驱动运行说明](../ros2_ws/src/astra_camera_driver/README.md)
+
 ### 接入实时建图
 
 任务总览的「教室地图」支持二维占据栅格，点「展开视图」可放大查看。浏览器在页面可见时轮询最新状态，栅格图只在修订号变化时重新获取。地图采集时间超过 30 秒会标为「上次地图」，位姿超过 10 秒或落在地图外会隐藏车头箭头。显示时间以采集设备与浏览器时钟已同步为前提。

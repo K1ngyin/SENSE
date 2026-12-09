@@ -16,6 +16,7 @@
   let workspace = null;
   let semantic = null;
   let frame = null;
+  let cameraStatus = null;
   let waypoints = null;
 
   function recordedMode() {
@@ -93,10 +94,10 @@
     const pending = byId("pending-items");
     list.replaceChildren();
     pending.replaceChildren();
-    function append(label, badge, note, received) {
+    function append(label, badge, note, received, current = received) {
       const item = make("section", null, "integration");
       const header = make("div", null, "row-head");
-      header.append(make("h3", label), make("span", badge, received ? "badge success" : "badge pending"));
+      header.append(make("h3", label), make("span", badge, current ? "badge success" : "badge pending"));
       item.append(header, make("p", note));
       list.append(item);
       if (!received) {
@@ -109,10 +110,12 @@
     for (const row of integrationRows) {
       if (row.id === "camera") {
         const ros = frame?.source === "ros";
-        const badge = ros ? "已收到 ROS 图像" : (frame ? "已导入回放画面" : "待接入");
+        const badge = ros ? (cameraStatus?.revision === frame.revision ? cameraStatus.label : "已收到 ROS 图像") :
+          (frame ? "已导入回放画面" : "待接入");
         const note = frame ? [frame.image_name || "相机帧", frame.width + " × " + frame.height,
           ros ? frame.frame_id : "", frame.captured_at ? "采集于 " + timeText(frame.captured_at) : "采集时间未知"].filter(Boolean).join(" · ") : row.needs;
-        append("相机画面", badge, note, Boolean(frame));
+        append("相机画面", badge, note, Boolean(frame), Boolean(frame) && (!ros ||
+          (cameraStatus?.revision === frame.revision && cameraStatus.state === "updating")));
       } else if (row.id === "yolo") {
         const detected = Array.isArray(frame?.detections);
         append("同帧 YOLO 检测", detected ? "已载入检测列表" : "待接入",
@@ -339,6 +342,10 @@
     frame = detail;
     if (recordedMode()) clearReceipt("相机记录已更新，可以重新查询。");
     renderMode();
+    if (connected) renderIntegrations();
+  });
+  window.addEventListener("sense-camera-status", ({detail}) => {
+    cameraStatus = detail;
     if (connected) renderIntegrations();
   });
   byId("task-input").addEventListener("input", controls);

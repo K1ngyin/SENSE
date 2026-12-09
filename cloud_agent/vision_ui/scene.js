@@ -5,8 +5,10 @@
   const actions = ["scene-sample", "scene-import", "grid-import", "stops-import"];
   let requestSequence = 0;
   let revision = null;
+  let lastState = null;
   let timer, checking = false, importing = false, reloadAfterImport = false;
-  const pollDelay = 2000;
+  let cameraUpdating = false;
+  const pollDelay = () => cameraUpdating ? 1000 : 3000;
 
   function feedback(text, failed = false) {
     const note = el("scene-feedback");
@@ -22,12 +24,13 @@
     return data;
   }
 
-  function publish(state, replace) {
+  function publish(state, replace, frameOnly = false) {
     if (!Object.hasOwn(state, "semantic") || !Object.hasOwn(state, "frame")) {
       throw new Error("服务返回的记录格式不完整。");
     }
     revision = state.revision;
-    window.dispatchEvent(new CustomEvent("sense-scene-loaded", {detail: {...state, replace}}));
+    lastState = state;
+    window.dispatchEvent(new CustomEvent("sense-scene-loaded", {detail: {...state, replace, frameOnly}}));
   }
 
   async function importData(url, file) {
@@ -92,17 +95,22 @@
     if (checking || document.hidden) return;
     checking = true;
     clearTimeout(timer);
-    let next = pollDelay;
+    let failed = false;
     try {
       if (!importing) {
-        const latest = await read("/api/scene/version");
-        if (!importing && latest.revision !== revision) await reload();
+        const base = revision;
+        const sequence = requestSequence;
+        const latest = await read("/api/scene/version" + (base === null ? "" : "?after=" + encodeURIComponent(base)));
+        if (!document.hidden && !importing && sequence === requestSequence && revision === base && latest.revision !== base) {
+          if (lastState && Object.hasOwn(latest, "frame")) publish({...lastState, ...latest}, false, true);
+          else await reload();
+        }
       }
     } catch {
-      next = 6000;
+      failed = true;
     } finally {
       checking = false;
-      if (!document.hidden) timer = setTimeout(checkVersion, next);
+      if (!document.hidden) timer = setTimeout(checkVersion, failed ? 6000 : pollDelay());
     }
   }
   document.addEventListener("visibilitychange", () => {
@@ -110,9 +118,12 @@
     if (!document.hidden) checkVersion();
   });
   window.addEventListener("sense-reload-scene", reload);
+  window.addEventListener("sense-camera-status", ({detail}) => {
+    cameraUpdating = detail.state === "first" || detail.state === "updating";
+  });
   window.addEventListener("sense-frame-updated", () => {
     requestSequence++;
     reload();
   });
-  reload().finally(() => { if (!document.hidden) timer = setTimeout(checkVersion, pollDelay); });
+  reload().finally(() => { if (!document.hidden) timer = setTimeout(checkVersion, pollDelay()); });
 })();

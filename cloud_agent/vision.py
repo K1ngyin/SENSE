@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import socket
 import threading
+import time
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -175,11 +176,34 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, code, data):
         self.send_data(code, "application/json; charset=utf-8", json.dumps(data, ensure_ascii=False).encode())
 
+    def reject_before_body(self, code, message):
+        self.close_connection = True
+        self.json(code, {"error": message})
+        if self.command != "POST":
+            return
+        # On Windows, immediately closing with unread bytes can reset the socket
+        # before the client sees the reply. Discard at most one frame upload.
+        deadline = time.monotonic() + 0.25
+        remaining = 12 * 1024 * 1024 + 1
+        try:
+            self.wfile.flush()
+            while remaining:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    break
+                self.connection.settimeout(wait)
+                chunk = self.rfile.read1(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass  # Timeout or client disconnect after the response.
+
     def local_request(self):
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
         if host not in self.server.hosts or (origin is not None and origin != "http://" + host):
-            self.json(403, {"error": "请在本机打开本服务页面。"})
+            self.reject_before_body(403, "请在本机打开本服务页面。")
             return False
         return True
 
@@ -202,7 +226,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/scene":
             self.json(200, self.server.scene.state())
         elif path == "/api/scene/version":
-            self.json(200, {"revision": self.server.scene.state()["revision"]})
+            after = re.fullmatch(r"after=([0-9]{1,16})", url.query)
+            if url.query and not after:
+                return self.json(400, {"error": "after 须为工作台返回的修订号。"})
+            self.json(200, self.server.scene.version(int(after[1]) if after else None))
         elif path == "/api/scene/frame/image":
             revision = re.fullmatch(r"revision=([0-9]{1,16})", url.query)
             if not revision:
@@ -246,18 +273,18 @@ class Handler(BaseHTTPRequestHandler):
             "/api/map/pose": (self.server.map_job, 8192, self.server.map_feed.update_pose),
         }
         if self.path not in routes:
-            return self.json(404, {"error": "没有这个接口。"})
+            return self.reject_before_body(404, "没有这个接口。")
         job, limit, handle = routes[self.path]
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
-            return self.json(415, {"error": "请使用 JSON 提交请求。"})
+            return self.reject_before_body(415, "请使用 JSON 提交请求。")
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 10:
-            return self.json(400, {"error": "请求长度无效。"})
+            return self.reject_before_body(400, "请求长度无效。")
         size = int(lengths[0])
         if size > limit:
-            return self.json(413, {"error": "本次请求超过接口大小限制。"})
+            return self.reject_before_body(413, "本次请求超过接口大小限制。")
         if not job.acquire(blocking=False):
-            return self.json(429, {"error": "服务正在处理其他请求，请稍后重试。"})
+            return self.reject_before_body(429, "服务正在处理其他请求，请稍后重试。")
         try:
             raw = self.rfile.read(size)
             if len(raw) != size:
@@ -266,7 +293,14 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(raw)
             except (ValueError, RecursionError) as exc:
                 raise ValueError("无法读取请求数据。") from exc
-            self.json(200, handle(body))
+            result = handle(body)
+            if self.path == "/api/scene/frame" and self.headers.get("Prefer", "").strip().lower() == "return=minimal":
+                self.send_response(204)
+                self.send_header("Preference-Applied", "return=minimal")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+            else:
+                self.json(200, result)
         except map_feed.MapConflict as exc:
             self.json(409, {"error": str(exc)})
         except ValueError as exc:

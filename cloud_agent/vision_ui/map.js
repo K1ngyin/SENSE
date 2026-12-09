@@ -330,7 +330,7 @@
     el("map-expand").setAttribute("aria-expanded", String(expanded));
     el("map-expand").textContent = expanded ? "收起视图" : "展开视图";
   });
-  window.addEventListener("sense-scene-loaded", ({detail}) => showObjects(detail));
+  window.addEventListener("sense-scene-loaded", ({detail}) => { if (!detail.frameOnly) showObjects(detail); });
   window.addEventListener("sense-grid-imported", refresh);
   window.addEventListener("sense-select-object", ({detail}) => {
     if (semantic && detail.version === semantic.map_version) selectObject(detail.objectId);

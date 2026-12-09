@@ -1,29 +1,19 @@
 """Forward observations from one sense_slam run to the loopback workbench."""
 
 import argparse
-import base64
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-from http.client import HTTPConnection, HTTPException
-from io import BytesIO
+from http.client import HTTPException
 import json
 import math
-import re
 import threading
 import time
 
+from .ros_camera_preview import frame_payload, ros_stamp, send_local
 from .scene_records import parse_semantic_map
 
 
 PATHS = {"semantic": "/api/scene/semantic", "grid": "/api/map",
          "pose": "/api/map/pose", "frame": "/api/scene/frame"}
-
-
-def ros_stamp(stamp):
-    if not (0 <= stamp.sec <= 2**31 - 1 and 0 <= stamp.nanosec < 1_000_000_000 and (stamp.sec or stamp.nanosec)):
-        raise ValueError("ROS 采集时间无效")
-    utc = datetime.fromtimestamp(stamp.sec, timezone.utc)
-    return utc.strftime("%Y-%m-%dT%H:%M:%S") + f".{stamp.nanosec:09d}Z"
 
 
 def yaw(rotation, planar=False):
@@ -53,41 +43,6 @@ def pose_payload(tf, version, stamp):
     position = tf.transform.translation
     return {"map_version": version, "frame_id": "map", "stamp": ros_stamp(stamp),
             "x": position.x, "y": position.y, "yaw": yaw(tf.transform.rotation)}
-
-
-def frame_payload(msg):
-    from PIL import Image
-
-    modes = {"rgb8": "RGB", "bgr8": "BGR"}
-    if (msg.encoding not in modes or msg.width <= 0 or msg.height <= 0 or msg.width * msg.height > 24_000_000
-            or msg.step < msg.width * 3 or len(msg.data) != msg.height * msg.step):
-        raise ValueError("需要尺寸和步长有效的 bgr8/rgb8 带框图")
-    stamp = ros_stamp(msg.header.stamp)
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_/]{0,127}", msg.header.frame_id):
-        raise ValueError("无效的相机坐标系")
-    picture = Image.frombytes("RGB", (msg.width, msg.height), bytes(msg.data),
-                              "raw", modes[msg.encoding], msg.step, 1)
-    picture.thumbnail((1280, 960))
-    out = BytesIO()
-    picture.save(out, "JPEG", quality=82)
-    return {"image_name": f"semantic_{msg.header.stamp.sec}_{msg.header.stamp.nanosec:09d}.jpg",
-            "image": "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii"),
-            "header": {"stamp": stamp, "frame_id": msg.header.frame_id}}
-
-
-def send_local(port, workbench_port, path, data):
-    """Keep both network endpoints loopback when SSH maps two different ports."""
-    body = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    connection = HTTPConnection("127.0.0.1", port, timeout=2.5)
-    try:
-        connection.request("POST", path, body, {"Content-Type": "application/json",
-                           "Host": f"127.0.0.1:{workbench_port}"})
-        result = connection.getresponse()
-        if result.status != 200:
-            detail = result.read(512).decode("utf-8", "replace")
-            raise OSError(f"HTTP {result.status} {detail}")
-    finally:
-        connection.close()
 
 
 class RunBuffer:

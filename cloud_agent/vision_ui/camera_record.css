@@ -12,3 +12,6 @@
 .camera-import { border-top: 1px solid var(--line); }
 .camera-import button { margin-bottom: 3px; }
 .camera-import .camera-feedback.error { color: #973c32; }
+.camera-connect { margin: 0.6rem 0 0; font-size: 0.85rem; }
+.camera-connect summary { cursor: pointer; }
+.camera-connect code { display: block; overflow-wrap: anywhere; }

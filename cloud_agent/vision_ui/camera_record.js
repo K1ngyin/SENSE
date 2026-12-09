@@ -3,7 +3,10 @@
 (() => {
   const mount = document.getElementById("camera-record");
   if (!mount) return;
+  document.getElementById("camera-command").textContent =
+    "python -m cloud_agent.camera_link 用户名@板子地址 --port " + (location.port || "80");
   const card = mount.closest("article");
+  const tag = document.getElementById("sample-tag");
   const node = (tag, text, className) => {
     const item = document.createElement(tag);
     if (text != null) item.textContent = text;
@@ -52,6 +55,34 @@
   let changes = 0;
   let imageUrl = null;
   let displayedBlob = null;
+  let latest = null, fetchingRevision = null;
+  let expiryTimer, retryTimer, lastArrival = 0, advancing = false, needsPair = false;
+  const staleMs = 8000;
+  function updateStatus() {
+    clearTimeout(expiryTimer);
+    if (!current) return;
+    let state = "replay", label = "已导入回放帧";
+    if (current.source === "ros") {
+      const age = Date.now() - Date.parse(current.captured_at);
+      const remaining = staleMs - Math.max(age, performance.now() - lastArrival);
+      if (!Number.isFinite(age) || age < -staleMs) {
+        state = "clock"; label = "ROS 采集时钟待核对";
+      } else if (remaining <= 0) {
+        state = "stale"; label = "ROS 画面已过期";
+      } else {
+        state = advancing ? "updating" : "first";
+        label = advancing ? "ROS 画面连续更新" : "已收到 ROS 帧 · 等待下一帧";
+        if (!document.hidden) expiryTimer = setTimeout(updateStatus, Math.ceil(remaining) + 1);
+      }
+    }
+    tag.dataset.frameSource = current.source;
+    tag.dataset.cameraState = state;
+    tag.textContent = label;
+    tag.className = "badge " + (state === "updating" || state === "replay" ? "success" : "pending");
+    tag.title = current.source === "ros" ? "连续收到采集时间递增的同源帧后显示更新状态。超过 8 秒保留最后画面并标为过期。" : "本机导入的图片记录";
+    tag.hidden = false;
+    window.dispatchEvent(new CustomEvent("sense-camera-status", {detail: {state, label, revision: current.revision}}));
+  }
   useFrame.addEventListener("click", () => {
     if (!displayedBlob || !current) return;
     const name = current.image_name || "相机帧";
@@ -77,12 +108,49 @@
   list.addEventListener("change", mark);
 
   async function render(frame) {
+    latest = frame;
+    if (!frame) {
+      if (!current && fetchingRevision === null) return;
+      ++changes;
+      clearTimeout(expiryTimer); clearTimeout(retryTimer);
+      current = displayedBlob = fetchingRevision = null;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = null; photo.removeAttribute("src");
+      shot.hidden = info.hidden = true;
+      for (const el of card.querySelectorAll("[data-camera-sample]")) el.hidden = false;
+      delete tag.dataset.frameSource; delete tag.dataset.cameraState;
+      tag.textContent = document.getElementById("overview-sample").naturalWidth ? "历史样片" : "实时流待接入";
+      tag.className = "badge pending"; tag.removeAttribute("title");
+      window.dispatchEvent(new CustomEvent("sense-camera-status", {detail: {state: "empty"}}));
+      return;
+    }
+    if (document.hidden || current?.revision === frame.revision || fetchingRevision === frame.revision) return;
+    clearTimeout(retryTimer);
     const change = ++changes;
-    if (!frame || current?.revision === frame.revision) return;
-    const res = await fetch("/api/scene/frame/image?revision=" + encodeURIComponent(frame.revision), {cache: "no-store"});
-    if (!res.ok) throw new Error("这张相机帧已经更新。请刷新工作台后查看。");
-    const data = await res.blob();
-    if (change !== changes) return;
+    fetchingRevision = frame.revision;
+    let data;
+    try {
+      const res = await fetch("/api/scene/frame/image?revision=" + encodeURIComponent(frame.revision),
+        {cache: "no-store", signal: AbortSignal.timeout(8000)});
+      if (!res.ok) throw new Error("图像正在更新，正在重新获取。");
+      data = await res.blob();
+    } catch {
+      if (change === changes && !document.hidden) {
+        notify("正在重新获取相机画面。");
+        retryTimer = setTimeout(() => window.dispatchEvent(new Event("sense-reload-scene")), 1800);
+      }
+      return;
+    } finally {
+      if (change === changes) fetchingRevision = null;
+    }
+    if (change !== changes || document.hidden) return;
+    if (feedback.textContent === "正在重新获取相机画面。") notify("");
+    const now = performance.now();
+    advancing = !needsPair && current?.source === "ros" && frame.source === "ros" && current.frame_id === frame.frame_id &&
+      frame.captured_at > current.captured_at && now - lastArrival < staleMs &&
+      Date.parse(frame.captured_at) - Date.parse(current.captured_at) <= staleMs;
+    lastArrival = now;
+    needsPair = false;
     const oldUrl = imageUrl;
     imageUrl = URL.createObjectURL(data);
     photo.src = imageUrl;
@@ -112,12 +180,7 @@
     overlay.setAttribute("viewBox", "0 0 " + frame.width + " " + frame.height);
     mark();
     for (const el of card.querySelectorAll("[data-camera-sample]")) el.hidden = true;
-    const tag = document.getElementById("sample-tag");
-    if (tag) {
-      tag.dataset.frameSource = frame.source || "image";
-      tag.textContent = fromRos ? "ROS 接收帧" : "已导入回放帧";
-      tag.hidden = false;
-    }
+    updateStatus();
     shot.hidden = info.hidden = false;
   }
 
@@ -177,5 +240,16 @@
 
   window.addEventListener("sense-scene-loaded", (event) => {
     if (!loading) render(event.detail?.frame).catch(error => notify(error.message, true));
+  });
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(retryTimer);
+    clearTimeout(expiryTimer);
+    if (document.hidden) {
+      advancing = false;
+      needsPair = true;
+    } else {
+      updateStatus();
+      if (latest) render(latest).catch(error => notify(error.message, true));
+    }
   });
 })();
