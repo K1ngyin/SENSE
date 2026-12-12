@@ -1,0 +1,269 @@
+"""RTAB-Map exploration controller for SENSE."""
+from concurrent.futures import ThreadPoolExecutor
+import math
+import signal
+from time import monotonic
+
+import cv2
+import numpy as np
+import rclpy
+from geometry_msgs.msg import PoseStamped, Twist
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
+from rclpy.clock import Clock, ClockType
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.signals import SignalHandlerOptions
+from rclpy.time import Time
+from sensor_msgs.msg import CameraInfo, Image
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from .depth import DepthGuard
+from .motion_log import MotionLog
+from .planner import CURVATURES, Grid, Planner
+
+
+def planar(position, q):
+    values = np.array([q.x, q.y, q.z, q.w])
+    norm = np.linalg.norm(values)
+    if not 0.95 < norm < 1.05 or not math.isfinite(position.x + position.y):
+        raise ValueError('invalid pose')
+    x, y, z, w = values / norm
+    return position.x, position.y, math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))
+
+
+def difference(a, b):
+    return math.atan2(math.sin(a-b), math.cos(a-b))
+
+
+class Explorer(Node):
+    def __init__(self):
+        super().__init__('sense_explore')
+        self.move = self.declare_parameter('move', False).value
+        self.speed = self.declare_parameter('speed', 0.09).value
+        self.sign = -1. if self.declare_parameter('right_turn_positive', True).value else 1.
+        if not 0.0 < self.speed <= 0.10:
+            raise ValueError('speed must be in (0, 0.10] m/s')
+        self.tf = Buffer()
+        self.listener = TransformListener(self.tf, self)
+        self.samples = {}
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        for msg_type, topic in (
+            (OccupancyGrid, '/map'), (Odometry, '/odometry/filtered'),
+            (Odometry, '/wheel/odom_raw'), (Image, '/camera/depth/image_raw'),
+            (CameraInfo, '/camera/depth/camera_info')
+        ):
+            def receive(msg, key=topic):
+                self.samples[key] = (msg, monotonic())
+            self.create_subscription(msg_type, topic, receive, qos)
+
+        self.path_pub = self.create_publisher(Path, '/explore/path', 1)
+        self.cmd = self.create_publisher(Twist, '/cmd_vel', 1) if self.move else None
+        self.guard = DepthGuard()
+        self.planner = Planner()
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.pending = None
+        self.plan_time = -math.inf
+        self.selected = None
+        self.anchor = None
+        self.pause = None
+        self.driving = None
+        self.turn_start = None
+        self.fault = None
+        self.status = None
+        self.local_pose = self.map_pose = None
+        self.motion_log = MotionLog(self.move, self.get_logger())
+        self.create_timer(0.10, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
+
+    def age(self, header):
+        stamp = Time.from_msg(header.stamp)
+        if stamp.nanoseconds <= 0:
+            return math.inf
+        return (self.get_clock().now() - stamp).nanoseconds * 1e-9
+
+    def sample(self, topic, timeout):
+        if topic in self.samples:
+            msg, received = self.samples[topic]
+            if monotonic() - received <= timeout and -0.15 <= self.age(msg.header) <= timeout:
+                return msg
+        raise ValueError('waiting for fresh ' + topic)
+
+    def output(self, state, steering=None):
+        if state != self.status:
+            self.get_logger().info(state)
+            self.status = state
+        if steering is None:
+            self.driving = None
+            self.turn_start = None
+        msg = None
+        if self.cmd is not None:
+            msg = Twist()
+            if steering is not None:
+                msg.linear.x = self.speed
+                msg.angular.z = float(self.sign * self.speed * CURVATURES[steering])
+            self.cmd.publish(msg)
+        self.motion_log.record(state, msg, self.samples, self.local_pose, self.map_pose,
+                               self.get_clock().now().nanoseconds)
+
+    def destroy_node(self):
+        self.motion_log.close()
+        return super().destroy_node()
+
+    def preview(self, route):
+        path = Path()
+        path.header.frame_id = 'map'
+        path.header.stamp = self.get_clock().now().to_msg()
+        for x, y, yaw in route:
+            p = PoseStamped()
+            p.header = path.header
+            p.pose.position.x, p.pose.position.y = float(x), float(y)
+            p.pose.orientation.z = math.sin(yaw / 2)
+            p.pose.orientation.w = math.cos(yaw / 2)
+            path.poses.append(p)
+        self.path_pub.publish(path)
+
+    def search(self, grid, pose, allowed):
+        self.planner.observe(*pose)
+        return self.planner.plan(grid, pose, allowed)
+
+    def update_plan(self, grid, pose, allowed, now):
+        if self.pending is not None and self.pending.done():
+            result = self.pending.result()
+            self.pending = None
+            self.selected = result[0] if result is not None else None
+            self.plan_time, self.plan_pose = self.started, self.start_pose
+            self.preview(result[1] if result is not None else [])
+        if self.pending is None and now - self.plan_time >= 0.55:
+            self.started, self.start_pose = now, pose
+            self.pending = self.worker.submit(self.search, grid, pose, allowed)
+        if self.selected is None or now - self.plan_time > 1.1:
+            return None
+        # Discard old commands after a loop closure, map change or new obstacle.
+        x, y, yaw = self.plan_pose
+        if (math.hypot(pose[0]-x, pose[1]-y) > 0.14
+                or abs(difference(pose[2], yaw)) > 0.42 or not allowed[self.selected]):
+            return None
+        return self.selected
+
+    def tick(self):
+        self.local_pose = self.map_pose = None
+        try:
+            self.control()
+        except (ValueError, TypeError, TransformException, cv2.error) as exc:
+            self.selected = None
+            self.output(str(exc).splitlines()[0])
+
+    def control(self):
+        if self.fault:
+            return self.output(self.fault)
+        if self.cmd and self.count_publishers(self.cmd.topic_name) > 1:
+            self.fault = 'stopped: another velocity publisher detected'
+            return self.output(self.fault)
+        msg = self.sample('/map', 4.5)
+        odom = self.sample('/odometry/filtered', 0.4)
+        wheel = self.sample('/wheel/odom_raw', 0.4)
+        image = self.sample('/camera/depth/image_raw', 0.35)
+        info = self.sample('/camera/depth/camera_info', 1.0)
+        if msg.header.frame_id != 'map' or odom.header.frame_id != 'odom':
+            raise ValueError('unexpected map or odometry frame')
+        transform = self.tf.lookup_transform('map', 'base_link', Time())
+        if not -0.15 <= self.age(transform.header) <= 0.5:
+            raise ValueError('waiting for current map transform')
+        pose = planar(transform.transform.translation, transform.transform.rotation)
+        op = odom.pose.pose
+        local = planar(op.position, op.orientation)
+        self.local_pose, self.map_pose = local, pose
+        vx = wheel.twist.twist.linear.x
+        if not math.isfinite(vx) or abs(vx) > 0.20:
+            raise ValueError('invalid or excessive wheel speed')
+
+        now = monotonic()
+        if self.anchor is None:
+            self.anchor = local
+            self.pause = now
+        # Let the 1 Hz mapper integrate a stationary frame at each new viewpoint.
+        ax, ay, aa = self.anchor
+        if self.pause is None and (math.hypot(local[0]-ax, local[1]-ay) >= 0.8
+                                   or abs(difference(local[2], aa)) >= 0.62):
+            self.pause = now
+            self.selected = None
+        if self.pause is not None:
+            if now - self.pause < 1.3 or self.samples['/map'][1] < self.pause + 0.5:
+                return self.output('scanning: waiting for map update')
+            self.anchor, self.pause = local, None
+
+        if self.driving is not None:
+            since, x, y = self.driving
+            if math.hypot(local[0]-x, local[1]-y) > 0.04:
+                self.driving = None
+            elif now - since > 3.0:
+                self.fault = 'stopped: no odometry progress'
+                return self.output(self.fault)
+
+        if msg is not getattr(self, 'map_msg', None):
+            m = msg.info
+            if not 0.01 <= m.resolution <= 0.2 or min(m.width, m.height) < 2:
+                raise ValueError('invalid map dimensions')
+            cells = np.asarray(msg.data).reshape(m.height, m.width)
+            self.grid = Grid(cells, m.resolution, planar(m.origin.position, m.origin.orientation))
+            self.map_msg = msg
+
+        camera = self.tf.lookup_transform('base_link', image.header.frame_id,
+                                          Time.from_msg(image.header.stamp))
+        allowed = self.guard.allowed(image, info, camera.transform, max(self.speed, abs(vx)))
+        if not allowed.any():
+            self.selected = None
+            return self.output('stopped: insufficient depth clearance')
+        steering = self.update_plan(self.grid, pose, allowed, now)
+        if steering is None:
+            return self.output('stopped: searching for a reachable new view')
+        if not (self.grid.safe_step(pose, steering) and self.grid.turn_space(pose)[steering]):
+            return self.output('stopped: map blocks current arc')
+        if not self.move:
+            return self.output('preview only: /explore/path')
+        if monotonic() - now > 0.20:
+            raise ValueError('processing timeout')
+        self.sample('/camera/depth/image_raw', 0.35)
+        self.sample('/wheel/odom_raw', 0.4)
+        self.sample('/odometry/filtered', 0.4)
+        self.sample('/map', 4.5)
+        if self.driving is None:
+            self.driving = now, local[0], local[1]
+        direction = np.sign(CURVATURES[steering])
+        if not direction:
+            self.turn_start = None
+        elif self.turn_start is None or self.turn_start[0] != direction:
+            self.turn_start = direction, local[2], now
+        else:
+            _, heading, since = self.turn_start
+            progress = direction * difference(local[2], heading)
+            if progress < -0.12 or (now - since > 2.0 and progress < 0.05):
+                self.fault = 'stopped: steering did not match odometry'
+                return self.output(self.fault)
+            if progress > 0.4:
+                self.turn_start = direction, local[2], now
+        self.output('exploring', steering)
+
+
+def main(args=None):
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    node = Explorer()
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    try:
+        while rclpy.ok() and not stopping:
+            rclpy.spin_once(node, timeout_sec=0.1)
+    finally:
+        try:
+            if rclpy.ok():
+                node.local_pose = node.map_pose = None
+                node.output('shutdown')
+        finally:
+            node.worker.shutdown(wait=True)
+            node.destroy_node()
+            rclpy.try_shutdown()
