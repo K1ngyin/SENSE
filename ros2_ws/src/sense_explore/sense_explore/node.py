@@ -77,6 +77,9 @@ class Explorer(Node):
         self.pause = None
         self.driving = None
         self.turn_start = None
+        self.last_arc = None
+        self.last_motion = self.changed_at = self.reverse_until = -math.inf
+        self.turn_failed = False
         self.feedback = Feedback()
         if self.move:
             self.create_subscription(DiagnosticArray, '/diagnostics',
@@ -105,9 +108,16 @@ class Explorer(Node):
         if state != self.status:
             self.get_logger().info(state)
             self.status = state
-        if steering is None:
-            self.driving = None
-            self.turn_start = None
+        # Brief missing frames should not restart the progress watchdog.
+        now = monotonic()
+        if steering is not None:
+            if steering != self.last_arc:
+                self.changed_at = now
+            self.last_arc, self.last_motion = steering, now
+        elif reverse or self.feedback.since is not None:
+            self.driving = self.turn_start = self.last_arc = None
+        elif now - self.last_motion > .8:
+            self.driving = self.turn_start = None
         msg = None
         if self.cmd is not None:
             msg = Twist()
@@ -141,17 +151,28 @@ class Explorer(Node):
         self.planner.observe(*pose)
         return self.planner.plan(grid, pose, allowed, revisit=revisit)
 
+    def steering_options(self, allowed, now):
+        if self.last_arc is None:
+            return allowed
+        # Avoid steering chatter. Reject the arc instead of clipping a
+        # command whose swept path would no longer match the checked path.
+        change = np.abs(np.arange(len(CURVATURES)) - self.last_arc)
+        return allowed & (change <= (0 if now - self.changed_at < .5 else 1))
+
     def update_plan(self, grid, pose, allowed, now):
         if self.pending is not None and self.pending.done():
             result = self.pending.result()
             self.pending = None
+            if result is None and self.revisiting and now - self.started <= 1.1:
+                # Even the relaxed search couldn't connect two feasible arcs.
+                self.reverse_until = now + 1.5
             self.selected = result[0] if result is not None else None
             self.plan_time, self.plan_pose = self.started, self.start_pose
             self.preview(result[1] if result is not None else [])
         if self.pending is None and now - self.plan_time >= 0.55:
             self.started, self.start_pose = now, pose
-            revisit = self.no_route is not None and now - self.no_route >= 3.
-            self.pending = self.worker.submit(self.search, grid, pose, allowed, revisit)
+            self.revisiting = self.no_route is not None and now - self.no_route >= 3.
+            self.pending = self.worker.submit(self.search, grid, pose, allowed, self.revisiting)
         if self.selected is None or now - self.plan_time > 1.1:
             return None
         # Discard old commands after a loop closure, map change or new obstacle.
@@ -227,10 +248,15 @@ class Explorer(Node):
             if self.feedback.since is not None:
                 if self.feedback.waiting(now, vx, odom.twist.twist.linear.x, self.samples):
                     return self.output('recovering: waiting for stable feedback and new map')
+                if self.turn_failed:
+                    self.reverse_until = now + 1.5
+                    self.turn_failed = False
                 if self.anchor is not None:
                     self.anchor, self.pause = local, None
                 self.get_logger().info('Feedback restored, replanning from current pose')
             self.feedback.progress(local)
+        if abs(vx) <= .015 and now - self.last_motion > .8 and self.recovery.blocked is None:
+            self.last_arc = None
         if self.anchor is None:
             self.anchor = local
             self.pause = now
@@ -251,6 +277,7 @@ class Explorer(Node):
             if math.hypot(local[0]-x, local[1]-y) > 0.04:
                 self.driving = None
             elif now - since > 3.0:
+                self.turn_failed = self.turn_start is not None
                 return self.suspend('stopped: no odometry progress', stalled=True)
 
         if msg is not getattr(self, 'map_msg', None):
@@ -265,31 +292,43 @@ class Explorer(Node):
                                           Time.from_msg(image.header.stamp))
         allowed = self.guard.allowed(image, info, camera.transform, max(self.speed, abs(vx)))
         blocked = not allowed.any()
-        # A failed search can also mean that every map arc is blocked,
-        # even when the camera sees some clearance.
-        trapped = (self.move and not blocked and self.no_route is not None
-                   and now - self.no_route >= 2.
-                   and not any(self.grid.safe_step(pose, i)
-                               for i in np.flatnonzero(allowed & self.grid.turn_space(pose))))
-        if (blocked or trapped) and (self.selected is not None or self.pending is not None):
+        trapped = sharp = False
+        if self.move and not blocked and not self.recovery.active:
+            # Check the map as well as depth: a clear first step can still
+            # require an abrupt steering reversal or lead to a dead end.
+            options = [i for i in np.flatnonzero(allowed & self.grid.turn_space(pose))
+                       if self.grid.safe_step(pose, i)]
+            trapped = not options and self.no_route is not None and now - self.no_route >= 2.
+            sharp = (self.last_arc is not None and len(options) > 0
+                     and all(abs(i - self.last_arc) > 1 for i in options))
+        prefer_reverse = (self.move and (sharp or now < self.reverse_until) and not blocked
+                          and self.recovery.distance > 0. and self.recovery.origin is None
+                          and self.recovery.recent_distance(now, local) > 0.)
+        if (blocked or trapped or prefer_reverse) and (
+                self.selected is not None or self.pending is not None):
             self.discard_plan()
         if self.move:
             state = self.recovery.step(
                 now, self.get_clock().now().nanoseconds, Time.from_msg(image.header.stamp).nanoseconds,
-                local, vx, (blocked and self.guard.nearby) or trapped,
+                local, vx, (blocked and self.guard.nearby) or trapped or prefer_reverse,
                 self.grid, pose)
             if state is not None:
                 if self.recovery.fault:
                     return self.suspend(state, stalled=True)
                 if self.recovery.active:
+                    self.reverse_until = -math.inf
+                    self.no_route = None
                     self.validate_motion(now)
                 return self.output(state, reverse=self.recovery.active)
         if blocked:
             return self.output('stopped: insufficient depth clearance')
         if trapped:
             return self.output('stopped: map blocks current arc')
+        if prefer_reverse:
+            return self.output('recovering: braking before reverse')
+        allowed = self.steering_options(allowed, now)
         steering = self.update_plan(self.grid, pose, allowed, now)
-        if steering is None or not (self.grid.safe_step(pose, steering)
+        if steering is None or not (allowed[steering] and self.grid.safe_step(pose, steering)
                                     and self.grid.turn_space(pose)[steering]):
             if self.no_route is None:
                 self.no_route = now
@@ -310,6 +349,7 @@ class Explorer(Node):
             _, heading, since = self.turn_start
             progress = direction * difference(local[2], heading)
             if progress < -0.12 or (now - since > 2.0 and progress < 0.05):
+                self.turn_failed = True
                 return self.suspend('stopped: steering did not match odometry', stalled=True)
             if progress > 0.4:
                 self.turn_start = direction, local[2], now

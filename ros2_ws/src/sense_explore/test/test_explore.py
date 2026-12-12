@@ -5,7 +5,7 @@ from geometry_msgs.msg import Transform
 from sensor_msgs.msg import CameraInfo, Image
 
 from sense_explore.depth import DepthGuard
-from sense_explore.planner import Grid, Planner
+from sense_explore.planner import CURVATURES, STEP, Grid, Planner
 
 
 def test_initial_camera_cone_and_blocked_path():
@@ -41,6 +41,10 @@ def test_turn_before_wall_and_avoid_unseen_side():
     assert steer > 2
     assert grid.safe_step(pose, steer)
     assert path[-1, 1] > pose[1]
+    curvature = np.diff(np.r_[pose[2], path[:, 2]]) / STEP
+    assert np.max(np.abs(curvature)) <= 3.2 + 1e-8
+    assert np.all(np.abs(np.diff(curvature)) <= 1.6 + 1e-8)
+    assert np.max(np.abs(CURVATURES)) == 3.2
 
 
 def test_occlusion_and_rotated_map():

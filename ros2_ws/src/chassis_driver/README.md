@@ -17,7 +17,7 @@
 
 ## `/cmd_vel` 控制
 
-订阅类型为 `geometry_msgs/msg/Twist`。支持 `linear.x`（m/s）和 `angular.z`（rad/s）；L150 不支持 Y 轴平移，`linear.y` 及其他未支持分量会被忽略并记入诊断。控制帧默认以 10 Hz 定期发送（每 100 ms 一帧，可通过 `cmd_publish_rate_hz` 调整），超过 `cmd_vel_timeout_sec` 没有新命令时自动发送零速度。默认速度限制为 `linear.x` ±0.2 m/s、`angular.z` ±0.5 rad/s，超过后会限幅；可在 YAML 中修改。
+订阅类型为 `geometry_msgs/msg/Twist`。支持 `linear.x`（m/s）和 `angular.z`（rad/s）；L150 不支持 Y 轴平移，`linear.y` 及其他未支持分量会被忽略并记入诊断。控制帧默认以 5 Hz 定期发送（每 200 ms 一帧，可通过 `cmd_publish_rate_hz` 调整），超过 `cmd_vel_timeout_sec` 没有新命令时自动发送零速度。从运动切换到零速时，串口线程优先发送停车帧，无需等到下一个周期。默认速度限制为 `linear.x` ±0.2 m/s、`angular.z` ±0.5 rad/s，超过后会限幅；可在 YAML 中修改。
 
 串口读取超时和写入超时分开配置：默认 `serial_timeout_sec=0.01`、`serial_write_timeout_sec=0.1`。若写控制帧超时，节点会关闭并尝试重连串口；重连期间无法发出速度指令，底盘端应配置串口失联停车保护。
 

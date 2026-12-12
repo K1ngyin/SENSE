@@ -113,6 +113,9 @@ def controller(monkeypatch):
     node.preview = Mock()
     node.selected, node.pending = 2, Mock()
     old = node.pending
+    node.last_arc = None
+    node.last_motion = node.changed_at = node.reverse_until = -math.inf
+    node.turn_failed = False
     node.feedback = Feedback()
     node.no_route = node.status = node.pause = node.driving = node.turn_start = None
     node.anchor = (0., 0., 0.)
@@ -276,3 +279,68 @@ def test_no_safe_forward_arc_can_trigger_checked_reverse(controller):
     assert tick(10.) == 0.
     assert tick(12.1) == 0.
     assert tick(12.6) == -.06
+
+
+def test_curved_approach_and_intermittent_depth_use_partial_retreat(controller):
+    node, tick, _ = controller
+    r = node.recovery
+    r.trail.clear()
+    # Last part of the 21:15 run, expressed in the stopped chassis frame.
+    for t, back, side in [(92.92, .216, -.127), (93.74, .170, -.071),
+                          (94.36, .127, -.038), (94.45, .121, -.034)]:
+        r.forward(t, (-back, side, .5))
+    assert tick(96.41) == 0.
+    assert tick(96.62, age=.45) == 0.
+    assert tick(97.11) == -.06
+    assert r.target == pytest.approx(.17)
+    assert tick(98., -.05, age=.5) == 0.
+    assert tick(99., -.09) == -.06
+    assert tick(100.6, -.171) == 0.
+    assert not r.active
+
+
+def test_long_depth_outage_or_too_short_trail_prevents_reverse(controller):
+    node, tick, _ = controller
+    node.recovery.trail.clear()
+    node.recovery.forward(9., (-.04, 0., 0.))
+    assert tick(10.) == 0.
+    assert tick(10.5, age=.5) == 0.
+    assert tick(11.1) == 0.
+    assert 'confirming' in node.status
+    assert tick(11.6) == 0.
+    assert 'no recent' in node.status
+
+
+def test_only_sharp_turn_prompts_reverse_with_rear_check(controller):
+    node, tick, _ = controller
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(10.) == .09
+    node.grid.safe_step = Mock(side_effect=lambda pose, i: i == 0)
+    assert tick(10.1) == 0.
+    node.grid.free[30, 19] = False
+    assert tick(10.6) == 0.
+    assert 'rear corridor' in node.status
+    node.grid.free[30, 19] = True
+    assert tick(10.9) == -.06
+
+
+def test_steering_dwell_and_no_instant_direction_change(controller):
+    node, _, _ = controller
+    node.last_arc, node.changed_at = 1, 10.
+    allowed = np.ones(5, bool)
+    assert node.steering_options(allowed, 10.3).tolist() == [False, True, False, False, False]
+    assert node.steering_options(allowed, 10.6).tolist() == [True, True, True, False, False]
+    allowed[1] = False
+    assert not node.steering_options(allowed, 10.3).any()
+
+
+def test_relaxed_search_failure_prefers_retreat(controller):
+    node, tick, _ = controller
+    node.guard.allowed.return_value = np.ones(5, bool)
+    node.pending.done.return_value = True
+    node.pending.result.return_value = None
+    node.started, node.start_pose, node.revisiting = 9.9, node.anchor, True
+    node.no_route = 6.
+    assert Explorer.update_plan(node, node.grid, node.anchor, np.ones(5, bool), 10.) is None
+    assert tick(10.1) == 0.
+    assert tick(10.6) == -.06

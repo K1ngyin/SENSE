@@ -18,7 +18,7 @@ chassis_driver:
     battery_topic: "/battery_state"
     diagnostics_topic: "/diagnostics"
     cmd_vel_topic: "/cmd_vel"
-    cmd_publish_rate_hz: 10.0
+    cmd_publish_rate_hz: 5.0
     cmd_vel_timeout_sec: 0.5
 
     # Conservative commissioning limits; adjust only after checking the chassis.

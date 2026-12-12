@@ -7,8 +7,8 @@ import numpy as np
 from chassis_driver.autonomous_explore import CandidateArc, DEFAULTS
 
 
-# The chassis tests use a 0.25 m minimum rear axle turning radius.
-CURVATURES = np.array([-4., -2., 0., 2., 4.])
+# Keep a margin above the chassis test radius (0.25 m) in every path check.
+CURVATURES = np.array([-3.2, -1.6, 0., 1.6, 3.2])
 STEP = 0.20
 BEAM = 64
 HORIZON = 30
@@ -147,8 +147,10 @@ class Planner:
         seen = set()
         for step in range(HORIZON):
             parent, steer = np.indices((len(x), len(TABLE))).reshape(2, -1)
-            if step == 0:
-                parent, steer = parent[allowed], steer[allowed]
+            # The controller filters the first arc against the last command.
+            # Later arcs can change steering by at most one level per step.
+            feasible = allowed if step == 0 else np.abs(steer - prev[parent]) <= 1
+            parent, steer = parent[feasible], steer[feasible]
             dx, dy, da = TABLE[steer].transpose(1, 0, 2)
             c, s = np.cos(yaw[parent, None]), np.sin(yaw[parent, None])
             px = x[parent, None] + c * dx - s * dy

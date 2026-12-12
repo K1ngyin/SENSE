@@ -148,7 +148,7 @@ class ChassisDriverNode(Node):
             "battery_topic": "/battery_state",
             "diagnostics_topic": "/diagnostics",
             "cmd_vel_topic": "/cmd_vel",
-            "cmd_publish_rate_hz": 10.0,
+            "cmd_publish_rate_hz": 5.0,
             "cmd_vel_timeout_sec": 0.5,
             "max_linear_x_m_s": 0.2,
             "max_angular_z_rad_s": 0.5,
@@ -350,8 +350,11 @@ class ChassisDriverNode(Node):
                             )
 
                     now = time.monotonic()
-                    if now >= next_command_time:
+                    if now >= next_command_time or last_command_was_nonzero:
                         vx_m_s, wz_ros_rad_s, command_state = self._command_for_transmit(now)
+                        # A stop edge (including command timeout) bypasses the periodic gate.
+                        if now < next_command_time and (vx_m_s or wz_ros_rad_s):
+                            continue
                         # The 2026 L150-C30D SE manual defines positive Z as
                         # counter-clockwise, matching ROS REP-103 angular.z.
                         command = encode_command_frame(vx_m_s, 0.0, wz_ros_rad_s)
