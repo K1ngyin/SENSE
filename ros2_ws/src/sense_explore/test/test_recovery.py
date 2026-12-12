@@ -113,13 +113,13 @@ def controller(monkeypatch):
     node.preview = Mock()
     node.selected, node.pending = 2, Mock()
     old = node.pending
-    node.last_arc = None
+    node.last_arc = node.stop_since = None
     node.last_motion = node.changed_at = node.reverse_until = -math.inf
     node.turn_failed = False
     node.feedback = Feedback()
     node.no_route = node.status = node.pause = node.driving = node.turn_start = None
     node.anchor = (0., 0., 0.)
-    node.guard = Mock(nearby=True)
+    node.guard = Mock(nearby=True, all_zero=False)
     node.guard.allowed.return_value = np.zeros(5, bool)
     node.update_plan = Mock(return_value=2)
     node.map_msg = OccupancyGrid()
@@ -137,7 +137,8 @@ def controller(monkeypatch):
     messages = {'/map': node.map_msg, '/odometry/filtered': odom, '/wheel/odom_raw': wheel,
                 '/camera/depth/image_raw': image, '/camera/depth/camera_info': CameraInfo()}
 
-    def tick(t, x=0., age=0.):
+    def tick(t, x=0., age=0., speed=0.):
+        wheel.twist.twist.linear.x = odom.twist.twist.linear.x = speed
         monkeypatch.setattr('sense_explore.node.monotonic', lambda: t)
         clock.now.return_value = Time(seconds=t, clock_type=ClockType.ROS_TIME)
         tf.header.stamp = clock.now().to_msg()
@@ -344,3 +345,61 @@ def test_relaxed_search_failure_prefers_retreat(controller):
     assert Explorer.update_plan(node, node.grid, node.anchor, np.ones(5, bool), 10.) is None
     assert tick(10.1) == 0.
     assert tick(10.6) == -.06
+
+
+def test_zero_depth_uses_new_rear_strip_once(controller):
+    node, tick, _ = controller
+    node.guard.all_zero, node.guard.nearby = True, False
+    node.grid.free[30, 31] = False  # already under the front of the vehicle
+    assert not node.grid.safe_reverse(node.anchor, .27)
+    assert tick(10.) == 0.
+    assert 'confirming all-zero' in node.status
+    assert tick(10.3, age=.45) == 0.
+    assert tick(10.5) == -.06
+    assert node.recovery.target == .10
+    assert 'reversing after all-zero' in node.status
+    assert tick(12.2, -.101) == 0.
+    assert tick(12.4, -.101) == 0.
+    assert node.status == 'stopped: all-zero depth after reverse'
+    assert tick(14., -.101) == 0.
+    node.guard.all_zero = False
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(14.2, -.101) == 0.  # foreground map cell still blocks travel
+    node.grid.free[30, 31] = True
+    assert tick(14.4, -.101) == .09
+
+
+def test_all_zero_needs_actual_trail_fresh_images_and_rear_clearance(controller):
+    node, tick, _ = controller
+    node.guard.all_zero, node.guard.nearby = True, False
+    node.recovery.trail.clear()
+    assert tick(10.) == 0.
+    assert tick(10.6) == 0.
+    assert 'no recent' in node.status
+    node.recovery.forward(11., (-.17, 0., 0.))
+    node.grid.free[30, 22] = False
+    assert tick(11.1) == 0.
+    assert 'rear corridor' in node.status
+    node.grid.free[30, 22] = True
+    assert tick(11.6, age=.5) == 0.
+    assert tick(12.2) == 0.
+    assert tick(12.7) == -.06
+    node.grid.free[30, 22] = False
+    assert tick(13., -.01) == 0.
+    assert 'rear corridor' in node.status
+
+
+def test_forward_roll_after_zero_is_tracked_and_stopped_before_reverse(controller):
+    node, tick, _ = controller
+    node.recovery.trail.clear()
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(10.) == .09
+    node.guard.nearby, node.guard.all_zero = False, True
+    node.guard.allowed.return_value = np.zeros(5, bool)
+    for i in range(1, 41):
+        assert tick(10. + .1*i, .009*i, speed=.09) == 0.
+    assert 'wheel motion after zero' in node.status
+    assert tick(14.1, .36) == 0.
+    assert tick(14.7, .36) == 0.
+    assert tick(15.2, .36) == -.06
+    assert node.recovery.target == .10

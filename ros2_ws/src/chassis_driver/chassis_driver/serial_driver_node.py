@@ -18,6 +18,7 @@ from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import BatteryState, Imu
 
+from chassis_driver.command_log import CommandLog
 from chassis_driver.protocol import FeedbackFrame, FrameParser, encode_command_frame
 
 
@@ -111,6 +112,7 @@ class ChassisDriverNode(Node):
         self._imu_pose = PlanarPose()
         self._last_odom_monotonic: Optional[float] = None
 
+        self._command_log = CommandLog(self.get_logger())
         self._serial_thread = threading.Thread(
             target=self._serial_worker,
             name="chassis-serial-reader",
@@ -339,6 +341,7 @@ class ChassisDriverNode(Node):
 
                         for frame in frames:
                             received_monotonic = time.monotonic()
+                            self._command_log.feedback = (time.monotonic_ns(), frame.vx_m_s, frame.wz_rad_s)
                             with self._state_lock:
                                 self._valid_frame_count += 1
                                 self._last_frame_monotonic = received_monotonic
@@ -358,11 +361,7 @@ class ChassisDriverNode(Node):
                         # The 2026 L150-C30D SE manual defines positive Z as
                         # counter-clockwise, matching ROS REP-103 angular.z.
                         command = encode_command_frame(vx_m_s, 0.0, wz_ros_rad_s)
-                        written = port.write(command)
-                        if written != len(command):
-                            raise serial.SerialTimeoutException(
-                                f"short command write: {written}/{len(command)} bytes"
-                            )
+                        self._command_log.write(port, command, command_state)
                         nonzero_command = any(command[3:9])
                         first_nonzero_command = False
                         with self._state_lock:
@@ -400,7 +399,8 @@ class ChassisDriverNode(Node):
                         if self._stop_event.is_set():
                             self._write_shutdown_stop(port)
                         else:
-                            port.write(encode_command_frame(0.0, 0.0, 0.0))
+                            self._command_log.write(
+                                port, encode_command_frame(0.0, 0.0, 0.0), 'disconnect_stop')
                     except (serial.SerialException, OSError) as error:
                         self.get_logger().warning(f"Could not write the stop frame before closing serial: {error}")
                     try:
@@ -412,8 +412,7 @@ class ChassisDriverNode(Node):
 
             self._stop_event.wait(self._reconnect_interval_sec)
 
-    @staticmethod
-    def _write_shutdown_stop(port) -> None:
+    def _write_shutdown_stop(self, port) -> None:
         command = encode_command_frame(0.0, 0.0, 0.0)
         successful = False
         last_error = None
@@ -421,8 +420,7 @@ class ChassisDriverNode(Node):
             if attempt:
                 time.sleep(0.05)
             try:
-                if port.write(command) != len(command):
-                    raise serial.SerialTimeoutException("short stop-frame write")
+                self._command_log.write(port, command, 'shutdown_stop')
                 successful = True
             except (serial.SerialException, OSError) as error:
                 last_error = error
@@ -752,7 +750,8 @@ class ChassisDriverNode(Node):
     def destroy_node(self):
         self._stop_event.set()
         if self._serial_thread.is_alive():
-            self._serial_thread.join(timeout=max(1.0, self._serial_timeout_sec + 1.0))
+            self._serial_thread.join(timeout=self._serial_timeout_sec + 4 * self._serial_write_timeout_sec + 1.0)
+        self._command_log.close()
         return super().destroy_node()
 
 

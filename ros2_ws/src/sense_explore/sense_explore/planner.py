@@ -76,8 +76,8 @@ class Grid:
         j, i, inside = self.index(x + c*dx - s*dy, y + s*dx + c*dy)
         return (inside & self.free[j, i] & (self.clear[j, i] > 0)).all()
 
-    def safe_reverse(self, pose, distance):
-        """Require known free cells across the entire straight swept footprint."""
+    def safe_reverse(self, pose, distance, *, rear_only=False):
+        """Require known free cells behind the vehicle, including braking room."""
         x, y, yaw = pose
         dx, dy = x - self.x0, y - self.y0
         u = (self.c * dx + self.s * dy) / self.r
@@ -88,6 +88,11 @@ class Grid:
         pad = DEFAULTS['footprint_margin_m'] + self.r / math.sqrt(2)
         rear = DEFAULTS['rear_extent_m'] + distance + pad
         front = DEFAULTS['front_extent_m'] + pad
+        if rear_only:
+            # For a straight retreat out of a depth blind spot, check all
+            # newly occupied cells from the physical rear edge backwards.
+            # Cells under the existing nose can be unknown or self-occupied.
+            front = -DEFAULTS['rear_extent_m'] + self.r / math.sqrt(2)
         side = DEFAULTS['half_width_m'] + pad
         radius = math.ceil(math.hypot(max(rear, front), side) / self.r) + 1
         offsets = np.arange(-radius, radius + 1)

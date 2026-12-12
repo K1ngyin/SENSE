@@ -90,3 +90,14 @@ ros2 launch chassis_driver keyboard_test.launch.py
 ```
 
 键盘测试默认匹配 STM32 APP 的速度参数：线速度 0.35 m/s、转向量 π/4 rad/s。按 `W/S/A/D` 控制前后左右，`Q/E/Z/C` 为四个斜向（单独按键），空格停止，`X` 或 Ctrl+C 退出。松开按键依靠终端按键重复超时检测。可用 `linear_speed:=0.1 angular_speed:=0.3` 降速测试。按 APP 与 ROS 固件的符号转换，键盘右方向发送正角速度；请架空验证实际转向。仅键盘启动文件调整驱动限幅，其余启动方式保持原有配置。ROS 模式不执行 APP 模式的板端雷达避障叠加；串口或电脑突然失效时固件可能保持最后指令。
+
+## 控制帧日志
+
+底盘驱动在启动时自动创建 `~/project/SENSE/maps/sense_explore/stm32_commands_<时间戳>_<进程号>.csv`。设置 `SENSE_PROJECT_ROOT` 时使用该项目根目录。串口重连继续写入本次运行的文件。
+
+每个串口写入尝试记录一行，包括周期控制帧、零速帧、超时停车、断连前停车和退出时的三次停车尝试。文件由后台线程写入。磁盘错误会打印提示，控制线程仍可发送停车指令。
+
+- `timestamp`、`unix_ns`、`elapsed_s`、`seq` 记录写入开始时间、系统时间纳秒、启动后秒数和本次进程内的连续尝试序号。
+- `port`、`state`、`frame_hex` 记录串口、发送原因和完整 11 字节目标帧。速度列按实际编码解码。
+- `bytes_written`、`write_ms`、`result`、`error` 记录串口返回字节数、写入耗时、成功或错误及异常详情。异常时若无法确定字节数，该列留空。
+- `feedback_vx_mps`、`feedback_wz_radps`、`feedback_age_s` 为发送前最近一次有效反馈的速度与帧龄。写入成功只表示串口写操作成功，不能确认 STM32 已执行。请对照后续轮速与探索运动日志。

@@ -78,6 +78,7 @@ class Explorer(Node):
         self.driving = None
         self.turn_start = None
         self.last_arc = None
+        self.stop_since = None
         self.last_motion = self.changed_at = self.reverse_until = -math.inf
         self.turn_failed = False
         self.feedback = Feedback()
@@ -120,6 +121,10 @@ class Explorer(Node):
             self.driving = self.turn_start = None
         msg = None
         if self.cmd is not None:
+            if reverse or steering is not None:
+                self.stop_since = None
+            elif self.stop_since is None:
+                self.stop_since = now
             msg = Twist()
             if reverse:
                 msg.linear.x = -self.recovery.speed
@@ -245,6 +250,14 @@ class Explorer(Node):
         if self.move:
             if not self.feedback.online(now):
                 return self.suspend('recovering: waiting for chassis feedback')
+            if self.stop_since is not None:
+                # Continue sampling actual forward travel after commanding zero.
+                # Do not attribute it to a new forward command or rearm a retreat.
+                if (now - self.last_motion <= 12. and self.recovery.origin is None
+                        and vx > .015 and odom.twist.twist.linear.x > .01):
+                    self.recovery.trail.append((now, local))
+                if now - self.stop_since > .8 and abs(vx) > .03:
+                    return self.suspend('stopped: wheel motion after zero command')
             if self.feedback.since is not None:
                 if self.feedback.waiting(now, vx, odom.twist.twist.linear.x, self.samples):
                     return self.output('recovering: waiting for stable feedback and new map')
@@ -308,10 +321,14 @@ class Explorer(Node):
                 self.selected is not None or self.pending is not None):
             self.discard_plan()
         if self.move:
+            if (self.guard.all_zero and not self.recovery.active
+                    and not abs(odom.twist.twist.linear.x) <= .025):
+                self.recovery.interrupt(self.get_clock().now().nanoseconds, False)
+                return self.output('recovering: waiting for stop with all-zero depth')
             state = self.recovery.step(
                 now, self.get_clock().now().nanoseconds, Time.from_msg(image.header.stamp).nanoseconds,
                 local, vx, (blocked and self.guard.nearby) or trapped or prefer_reverse,
-                self.grid, pose)
+                self.grid, pose, all_zero=self.guard.all_zero)
             if state is not None:
                 if self.recovery.fault:
                     return self.suspend(state, stalled=True)
@@ -321,6 +338,10 @@ class Explorer(Node):
                     self.validate_motion(now)
                 return self.output(state, reverse=self.recovery.active)
         if blocked:
+            if self.guard.all_zero:
+                if self.recovery.origin is not None:
+                    return self.output('stopped: all-zero depth after reverse')
+                return self.output('stopped: all-zero depth')
             return self.output('stopped: insufficient depth clearance')
         if trapped:
             return self.output('stopped: map blocks current arc')
