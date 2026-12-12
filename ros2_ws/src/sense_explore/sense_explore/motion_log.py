@@ -8,12 +8,15 @@ from threading import Thread
 from time import monotonic
 
 
+DIAGNOSTICS = ('connected', 'motor_state', 'valid_frame_count', 'cmd_vel_received_count',
+               'command_frame_sent_count', 'nonzero_command_frame_sent_count')
 COLUMNS = (
     'timestamp', 'elapsed_s', 'ros_time_ns', 'mode', 'state',
     'cmd_vx_mps', 'cmd_wz_radps', 'wheel_vx_mps', 'wheel_wz_radps',
     'ekf_vx_mps', 'ekf_wz_radps', 'odom_x_m', 'odom_y_m', 'odom_yaw_rad',
     'map_x_m', 'map_y_m', 'map_yaw_rad',
     'wheel_age_s', 'ekf_age_s', 'map_age_s', 'depth_age_s',
+    'chassis_diag_age_s', *DIAGNOSTICS,
 )
 
 
@@ -50,7 +53,7 @@ class MotionLog:
         except OSError as exc:
             self.logger.error(f'Motion logging disabled for {self.path}: {exc}')
 
-    def record(self, state, command, samples, local, pose, ros_ns):
+    def record(self, state, command, samples, local, pose, ros_ns, feedback=None):
         if not self.thread.is_alive():
             return
         wheel = samples.get('/wheel/odom_raw')
@@ -60,10 +63,14 @@ class MotionLog:
         ages = [round(now - s[1], 4) if s else None for s in inputs]
         cmd = (command.linear.x, command.angular.z) if command is not None else (None, None)
         missing = (None, None, None)
+        diag_age, values = None, {}
+        if feedback is not None and feedback.received is not None:
+            diag_age, values = round(now - feedback.received, 4), feedback.values
         row = (datetime.now().astimezone().isoformat(timespec='milliseconds'),
                round(now - self.start, 4), ros_ns, self.mode, state,
                *cmd, *velocity(wheel), *velocity(ekf),
-               *(local or missing), *(pose or missing), *ages)
+               *(local or missing), *(pose or missing), *ages, diag_age,
+               *(values.get(key) for key in DIAGNOSTICS))
         try:
             self.rows.put_nowait(row)
         except Full:

@@ -148,7 +148,7 @@ class ChassisDriverNode(Node):
             "battery_topic": "/battery_state",
             "diagnostics_topic": "/diagnostics",
             "cmd_vel_topic": "/cmd_vel",
-            "cmd_publish_rate_hz": 20.0,
+            "cmd_publish_rate_hz": 10.0,
             "cmd_vel_timeout_sec": 0.5,
             "max_linear_x_m_s": 0.2,
             "max_angular_z_rad_s": 0.5,

@@ -7,6 +7,7 @@ from time import monotonic
 import cv2
 import numpy as np
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseStamped, Twist
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.clock import Clock, ClockType
@@ -18,6 +19,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .depth import DepthGuard
+from .feedback import Feedback
 from .motion_log import MotionLog
 from .planner import CURVATURES, Grid, Planner
 from .recovery import ReverseRecovery
@@ -75,7 +77,11 @@ class Explorer(Node):
         self.pause = None
         self.driving = None
         self.turn_start = None
-        self.fault = None
+        self.feedback = Feedback()
+        if self.move:
+            self.create_subscription(DiagnosticArray, '/diagnostics',
+                                     lambda msg: self.feedback.diagnostics(msg, monotonic()), 10)
+        self.no_route = None
         self.status = None
         self.local_pose = self.map_pose = None
         self.motion_log = MotionLog(self.move, self.get_logger())
@@ -112,7 +118,7 @@ class Explorer(Node):
                 msg.angular.z = float(self.sign * self.speed * CURVATURES[steering])
             self.cmd.publish(msg)
         self.motion_log.record(state, msg, self.samples, self.local_pose, self.map_pose,
-                               self.get_clock().now().nanoseconds)
+                               self.get_clock().now().nanoseconds, self.feedback)
 
     def destroy_node(self):
         self.motion_log.close()
@@ -131,9 +137,9 @@ class Explorer(Node):
             path.poses.append(p)
         self.path_pub.publish(path)
 
-    def search(self, grid, pose, allowed):
+    def search(self, grid, pose, allowed, revisit):
         self.planner.observe(*pose)
-        return self.planner.plan(grid, pose, allowed)
+        return self.planner.plan(grid, pose, allowed, revisit=revisit)
 
     def update_plan(self, grid, pose, allowed, now):
         if self.pending is not None and self.pending.done():
@@ -144,7 +150,8 @@ class Explorer(Node):
             self.preview(result[1] if result is not None else [])
         if self.pending is None and now - self.plan_time >= 0.55:
             self.started, self.start_pose = now, pose
-            self.pending = self.worker.submit(self.search, grid, pose, allowed)
+            revisit = self.no_route is not None and now - self.no_route >= 3.
+            self.pending = self.worker.submit(self.search, grid, pose, allowed, revisit)
         if self.selected is None or now - self.plan_time > 1.1:
             return None
         # Discard old commands after a loop closure, map change or new obstacle.
@@ -153,6 +160,22 @@ class Explorer(Node):
                 or abs(difference(pose[2], yaw)) > 0.42 or not allowed[self.selected]):
             return None
         return self.selected
+
+    def discard_plan(self):
+        if self.pending is not None:
+            self.pending.cancel()
+            self.pending = None
+        self.selected = None
+        self.plan_time = -math.inf
+        self.preview([])
+
+    def suspend(self, reason, *, stalled=False):
+        if self.feedback.since is None:
+            self.discard_plan()
+            self.no_route = None
+            self.recovery.interrupt(self.get_clock().now().nanoseconds, False)
+        self.feedback.stop(monotonic(), self.local_pose, stalled=stalled)
+        self.output(reason)
 
     def tick(self):
         self.local_pose = self.map_pose = None
@@ -163,7 +186,9 @@ class Explorer(Node):
             # A dropped depth frame pauses motion without resetting the retreat
             # origin or deadline. Other input faults terminate the maneuver.
             reason = str(exc).splitlines()[0]
-            self.recovery.interrupt(self.get_clock().now().nanoseconds, isinstance(exc, DepthTimeout))
+            if self.move and not isinstance(exc, DepthTimeout):
+                return self.suspend(reason)
+            self.recovery.interrupt(self.get_clock().now().nanoseconds, True)
             self.output(reason)
 
     def validate_motion(self, now):
@@ -175,11 +200,8 @@ class Explorer(Node):
         self.sample('/map', 4.5)
 
     def control(self):
-        if self.fault:
-            return self.output(self.fault)
         if self.cmd and self.count_publishers(self.cmd.topic_name) > 1:
-            self.fault = 'stopped: another velocity publisher detected'
-            return self.output(self.fault)
+            return self.suspend('stopped: another velocity publisher detected')
         msg = self.sample('/map', 4.5)
         odom = self.sample('/odometry/filtered', 0.4)
         wheel = self.sample('/wheel/odom_raw', 0.4)
@@ -199,6 +221,16 @@ class Explorer(Node):
             raise ValueError('invalid or excessive wheel speed')
 
         now = monotonic()
+        if self.move:
+            if not self.feedback.online(now):
+                return self.suspend('recovering: waiting for chassis feedback')
+            if self.feedback.since is not None:
+                if self.feedback.waiting(now, vx, odom.twist.twist.linear.x, self.samples):
+                    return self.output('recovering: waiting for stable feedback and new map')
+                if self.anchor is not None:
+                    self.anchor, self.pause = local, None
+                self.get_logger().info('Feedback restored, replanning from current pose')
+            self.feedback.progress(local)
         if self.anchor is None:
             self.anchor = local
             self.pause = now
@@ -219,8 +251,7 @@ class Explorer(Node):
             if math.hypot(local[0]-x, local[1]-y) > 0.04:
                 self.driving = None
             elif now - since > 3.0:
-                self.fault = 'stopped: no odometry progress'
-                return self.output(self.fault)
+                return self.suspend('stopped: no odometry progress', stalled=True)
 
         if msg is not getattr(self, 'map_msg', None):
             m = msg.info
@@ -234,30 +265,37 @@ class Explorer(Node):
                                           Time.from_msg(image.header.stamp))
         allowed = self.guard.allowed(image, info, camera.transform, max(self.speed, abs(vx)))
         blocked = not allowed.any()
-        if blocked and (self.selected is not None or self.pending is not None):
-            # Never reuse a route computed before backing away.
-            if self.pending is not None:
-                self.pending.cancel()
-                self.pending = None
-            self.selected = None
-            self.plan_time = -math.inf
-            self.preview([])
+        # A failed search can also mean that every map arc is blocked,
+        # even when the camera sees some clearance.
+        trapped = (self.move and not blocked and self.no_route is not None
+                   and now - self.no_route >= 2.
+                   and not any(self.grid.safe_step(pose, i)
+                               for i in np.flatnonzero(allowed & self.grid.turn_space(pose))))
+        if (blocked or trapped) and (self.selected is not None or self.pending is not None):
+            self.discard_plan()
         if self.move:
             state = self.recovery.step(
                 now, self.get_clock().now().nanoseconds, Time.from_msg(image.header.stamp).nanoseconds,
-                local, vx, blocked and self.guard.nearby, self.grid, pose)
+                local, vx, (blocked and self.guard.nearby) or trapped,
+                self.grid, pose)
             if state is not None:
+                if self.recovery.fault:
+                    return self.suspend(state, stalled=True)
                 if self.recovery.active:
                     self.validate_motion(now)
-                self.fault = self.recovery.fault
                 return self.output(state, reverse=self.recovery.active)
         if blocked:
             return self.output('stopped: insufficient depth clearance')
-        steering = self.update_plan(self.grid, pose, allowed, now)
-        if steering is None:
-            return self.output('stopped: searching for a reachable new view')
-        if not (self.grid.safe_step(pose, steering) and self.grid.turn_space(pose)[steering]):
+        if trapped:
             return self.output('stopped: map blocks current arc')
+        steering = self.update_plan(self.grid, pose, allowed, now)
+        if steering is None or not (self.grid.safe_step(pose, steering)
+                                    and self.grid.turn_space(pose)[steering]):
+            if self.no_route is None:
+                self.no_route = now
+            return self.output('stopped: searching for a reachable new view' if steering is None
+                               else 'stopped: map blocks current arc')
+        self.no_route = None
         if not self.move:
             return self.output('preview only: /explore/path')
         self.validate_motion(now)
@@ -272,8 +310,7 @@ class Explorer(Node):
             _, heading, since = self.turn_start
             progress = direction * difference(local[2], heading)
             if progress < -0.12 or (now - since > 2.0 and progress < 0.05):
-                self.fault = 'stopped: steering did not match odometry'
-                return self.output(self.fault)
+                return self.suspend('stopped: steering did not match odometry', stalled=True)
             if progress > 0.4:
                 self.turn_start = direction, local[2], now
         self.recovery.forward(now, local)

@@ -67,7 +67,10 @@ def test_never_drive_into_unknown_or_revisit_exhausted_area():
     for angle in np.linspace(-math.pi, math.pi, 12):
         for x in [-0.3, 0.3]:
             planner.observe(x, 0., angle)
-    assert planner.plan(Grid(cells, .05, origin), pose, allowed) is None
+    grid = Grid(cells, .05, origin)
+    assert planner.plan(grid, pose, allowed) is None
+    assert planner.plan(grid, pose, allowed, revisit=True) is not None
+    assert planner.plan(grid, pose, ~allowed, revisit=True) is None
 
 
 def test_depth_guard():

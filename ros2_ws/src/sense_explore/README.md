@@ -119,6 +119,8 @@ test -n "$latest" && head -n 1 "$latest" && tail -n 10 -f "$latest"
 | `odom_*`、`map_*` 的位置和航向列 | 当前周期的融合里程计位姿和地图位姿，未取得时留空 |
 | `wheel_age_s`、`ekf_age_s`、`map_age_s`、`depth_age_s` | 距最近一次收到对应消息的秒数。反馈速度取最近一次收到的值，排查超时时需同时查看这几列 |
 
+底盘诊断列约每秒更新一次。`chassis_diag_age_s` 表示诊断接收间隔，`connected` 和 `motor_state` 表示串口连接和电机状态。`valid_frame_count` 为底盘有效反馈帧数，`cmd_vel_received_count` 为驱动收到的速度消息数，`command_frame_sent_count` 和 `nonzero_command_frame_sent_count` 为写入串口的全部和非零指令帧数。写入成功不能证明底盘已经执行，请对照轮速和里程计。
+
 日志在后台写入。磁盘写入失败或队列满时，终端 2 会提示日志中断或丢样，运动控制继续运行。
 
 ## 4. 探索方式与参数
@@ -132,7 +134,7 @@ test -n "$latest" && head -n 1 "$latest" && tail -n 10 -f "$latest"
 | `reverse_distance` | `0.20` | 倒车目标距离，单位 m，范围 0.0 至 0.20。设为 `0.0` 关闭自动倒车 |
 | `right_turn_positive` | `true` | 沿用项目底盘测试的约定，正角速度指令对应右转。若实车确认正值左转，启动时加 `-p right_turn_positive:=false` |
 
-以上参数在启动时读取，修改后需重启探索节点。探索范围受转弯空间和相机视场限制。找不到新视角时节点会停车并继续搜索，不会自动判定全图已覆盖或自动退出。
+以上参数在启动时读取，修改后需重启探索节点。探索范围受转弯空间和相机视场限制。找不到新视角达 3 秒后，允许通过已观察过的区域寻找出路。若连续 2 秒都找不到路线且当前所有前进弧线都被拦截，节点也会检查是否可以短距离倒车。没有安全路线时持续检查，不自动退出。
 
 ### 前方深度持续受阻时的恢复动作
 
@@ -141,10 +143,19 @@ test -n "$latest" && head -n 1 "$latest" && tail -n 10 -f "$latest"
 - 轮速回落后，使用倒车结束后采集的新深度帧重新规划。若仍没有安全路线，保持停车并继续检查。小车需在前进探索中离开倒车起点超过 0.30 m，才能再次触发，避免原地反复进退。
 - 一键启动脚本使用默认距离。分终端启动时可在实车命令末尾加 `-p reverse_distance:=0.12`，将目标距离改为 12 cm。预览模式不会执行倒车。
 
+### 底盘复位后继续探索
+
+- 发生前进或倒车无位移、转向不符、倒车超时、底盘通信异常或存在其他速度发布者时，节点发零速、丢弃旧路径并继续订阅地图与传感器。底盘驱动负责串口断开后的重连，探索节点不主动复位硬件。
+- 收到过底盘诊断后，节点要求串口已连接、电机已使能、反馈和指令收发计数持续增长、驱动最近写入的是零速。控制板或驱动重启导致计数回零时，节点会重新建立计数基准。没有底盘诊断的回放依靠轮速和里程计检查。
+- 轮速和融合速度稳定至少 0.4 秒，且收到异常后的新地图、深度和里程计数据后，节点从当前位姿重新规划。连续运动失败时按 2、4、8、16 秒间隔重试，最长间隔 16 秒。实际移动超过 5 cm 后重置间隔。未恢复的通信、仍被禁用的电机和不安全的路线会继续阻止运动。
+- 倒车无进度、超时或输入中断后，若仍受阻，重新检查原倒车方向和后方地图，只重试原目标剩余距离。倒车方向异常或车身偏离原路径时放弃该次倒车。
+- **需要持续停车时，请在启动终端按 Ctrl+C 结束探索并确认车辆停稳。** 仅复位底盘或恢复电机使能后，探索可能自动继续。
+
 ## 5. ROS 2 接口
 
 | 方向 | 话题 | 消息类型 | 用途 |
 | --- | --- | --- | --- |
+| 订阅 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | 实车模式检查底盘收发状态和电机使能 |
 | 订阅 | `/map` | `nav_msgs/msg/OccupancyGrid` | 判断空闲区域、障碍物和未知区域边界 |
 | 订阅 | `/odometry/filtered` | `nav_msgs/msg/Odometry` | 检查位移、转角和行驶进度 |
 | 订阅 | `/wheel/odom_raw` | `nav_msgs/msg/Odometry` | 检查轮速并估算制动距离 |
@@ -161,15 +172,17 @@ TF 需要连通 `map → odom → base_link`，并能从 `base_link` 查询深�
 | --- | --- |
 | `preview only` | 当前为预览模式。需要行驶时按第 2 节重启为实车模式 |
 | `scanning: waiting for map update` | 正在停留采集。若持续等待，检查终端 1 的 RTAB-Map 输出 |
+| `waiting for chassis feedback` | 等待串口、电机使能或底盘收发计数恢复 |
+| `waiting for stable feedback and new map` | 等待车轮停稳、新地图和传感器数据及重试间隔结束 |
 | `waiting for fresh ...` | 指定话题缺失或超时，检查数据频率及时间戳 |
 | `recovering: reversing for new depth` | 正在直线倒车，CSV 中 `cmd_vx_mps` 为负值 |
 | `waiting for new depth after reverse` | 已停止倒车，等待轮速回落及新深度帧 |
 | `no recent reverse path` 或 `rear corridor blocked or unknown` | 近期轨迹不足、后方空间受阻或未建图，停止倒车 |
-| `reverse motion mismatch` 或 `no reverse progress` | 倒车方向、姿态或位移反馈异常。排查底盘和里程计后重启探索 |
+| `reverse motion mismatch` 或 `no reverse progress` | 倒车方向、姿态或位移反馈异常。等待反馈稳定后重新规划 |
 | `insufficient depth clearance` | 前方空间不足或有效深度不足，检查障碍物和相机遮挡 |
 | `searching for a reachable new view` 或 `map blocks current arc` | 正在重新规划或没有可行路线。若持续停车，查看地图、车头两侧空间和路径 |
-| `another velocity publisher detected` | 存在其他速度发布者。停止所有冲突的控制节点后再重启探索 |
-| `no odometry progress` 或 `steering did not match odometry` | 车体未按指令移动或转向。停车检查底盘、里程计和转向符号，排除问题后重启探索 |
+| `another velocity publisher detected` | 存在其他速度发布者。冲突解除且反馈稳定后自动重新规划 |
+| `no odometry progress` 或 `steering did not match odometry` | 车体未按指令移动或转向，节点将等待反馈恢复并重新规划。反复出现时退出探索并检查底盘 |
 
 临时缺少数据或可行路径时，条件恢复后小车可能自行继续行驶。**靠近或挪动车辆前，先退出探索并确认停车。**
 

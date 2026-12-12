@@ -16,12 +16,17 @@ def test_motion_log(monkeypatch, tmp_path):
     sample = Odometry()
     sample.twist.twist.linear.x = 0.085
     samples = {'/wheel/odom_raw': (sample, monotonic())}
-    log.record('exploring', cmd, samples, (1., 2., 0.5), (3., 4., 0.7), 123)
+    feedback = Mock(received=monotonic(), values={'command_frame_sent_count': '417',
+                                                  'motor_state': 'enabled'})
+    log.record('exploring', cmd, samples, (1., 2., 0.5), (3., 4., 0.7), 123, feedback)
     log.record('stopped: sensor, timeout', Twist(), {}, None, None, 124)
     log.record('shutdown', Twist(), {}, None, None, 125)
     log.close()
     with log.path.open(newline='') as stream:
         moving, stopped, shutdown = csv.DictReader(stream)
+    assert moving['command_frame_sent_count'] == '417'
+    assert moving['motor_state'] == 'enabled'
+    assert float(moving['chassis_diag_age_s']) >= 0.
     assert moving['mode'] == 'drive'
     assert moving['cmd_wz_radps'] == '-0.18'
     assert moving['wheel_vx_mps'] == '0.085'

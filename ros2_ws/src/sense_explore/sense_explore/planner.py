@@ -133,7 +133,7 @@ class Planner:
         key = (round(x / 0.35), round(y / 0.35), round(yaw * 4))
         self.views[key] = (x, y, yaw)
 
-    def plan(self, grid, pose, allowed):
+    def plan(self, grid, pose, allowed, *, revisit=False):
         """Return the first steering index and a preview of the selected path."""
         allowed = grid.turn_space(pose) & allowed
         if not allowed.any():
@@ -191,7 +191,9 @@ class Planner:
             # places from new bearings to improve RGB-D coverage and loop closure.
             score = (5 * gain + 1.6 * unvisited + 1.0 * fresh
                      + min(step, 6) * 0.18 - cost)
-            score[~fresh] = -np.inf
+            # If fresh views are exhausted, allow transit through familiar
+            # viewpoints without relaxing any footprint or depth checks.
+            score[~fresh] -= 10. if revisit else np.inf
             k = int(score.argmax())
             if score[k] > best:
                 best, route = score[k], path[k]

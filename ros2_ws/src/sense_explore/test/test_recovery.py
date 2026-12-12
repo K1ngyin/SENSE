@@ -10,6 +10,7 @@ from rclpy.clock import ClockType
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 
+from sense_explore.feedback import Feedback
 from sense_explore.node import Explorer
 from sense_explore.planner import Grid
 from sense_explore.recovery import ReverseRecovery
@@ -63,7 +64,10 @@ def test_blocked_rear_and_input_loss():
     assert 'reversing' in step(r, 2.6)
     r.interrupt(2800000000, depth_timeout=False)
     assert not r.active
-    assert step(r, 3.) is None
+    assert 'confirming' in step(r, 3.)
+    assert 'rear corridor' in step(r, 3.5, grid=grid)
+    assert not r.active
+    assert 'reversing' in step(r, 4.)
 
 
 def start_recovery():
@@ -97,7 +101,8 @@ def test_new_obstacle_interrupts_and_same_site_cannot_retrigger():
     assert r.origin is None
 
 
-def test_controller_drops_old_plan_pauses_on_stale_depth_and_resumes(monkeypatch):
+@pytest.fixture
+def controller(monkeypatch):
     node = Explorer.__new__(Explorer)
     node.speed, node.move, node.sign = .09, True, -1.
     node.recovery = ReverseRecovery(.20, node.speed)
@@ -108,7 +113,8 @@ def test_controller_drops_old_plan_pauses_on_stale_depth_and_resumes(monkeypatch
     node.preview = Mock()
     node.selected, node.pending = 2, Mock()
     old = node.pending
-    node.fault = node.status = node.pause = node.driving = node.turn_start = None
+    node.feedback = Feedback()
+    node.no_route = node.status = node.pause = node.driving = node.turn_start = None
     node.anchor = (0., 0., 0.)
     node.guard = Mock(nearby=True)
     node.guard.allowed.return_value = np.zeros(5, bool)
@@ -143,6 +149,11 @@ def test_controller_drops_old_plan_pauses_on_stale_depth_and_resumes(monkeypatch
         assert command.angular.z == 0.
         return command.linear.x
 
+    return node, tick, old
+
+
+def test_controller_drops_old_plan_pauses_on_stale_depth_and_resumes(controller):
+    node, tick, old = controller
     assert tick(10.) == 0.
     old.cancel.assert_called_once()
     assert node.selected is node.pending is None
@@ -157,3 +168,111 @@ def test_controller_drops_old_plan_pauses_on_stale_depth_and_resumes(monkeypatch
     assert tick(14., -.201) == .09
     node.update_plan.assert_called_once()
     assert node.status == 'exploring'
+
+
+def test_reverse_stall_rechecks_and_finishes_original_distance(controller):
+    node, tick, _ = controller
+    assert tick(10.) == 0.
+    assert tick(10.5) == -.06
+    origin = node.recovery.origin
+    assert tick(12.6, -.009) == 0.
+    assert node.status == 'stopped: no reverse progress'
+    assert tick(13., -.009) == 0.
+    assert tick(14.5, -.009) == 0.
+    assert tick(14.7, -.009) == 0.
+    node.grid.free[30, 19] = False
+    assert tick(15.2, -.009) == 0.
+    assert 'rear corridor' in node.status
+    node.grid.free[30, 19] = True
+    assert tick(15.3, -.009) == -.06
+    assert node.recovery.origin == origin
+    assert tick(18.6, -.201) == 0.
+    assert 'distance reached' in node.status
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(18.9, -.201) == .09
+    assert node.feedback.failures == 0
+
+
+def test_new_forward_route_takes_priority_after_reset(controller):
+    node, tick, _ = controller
+    assert tick(10.) == 0.
+    assert tick(10.5) == -.06
+    assert tick(12.6) == 0.
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(13.) == 0.
+    assert tick(14.8, age=.5) == 0.
+    assert tick(15.) == .09
+    node.update_plan.assert_called_once()
+    assert not node.recovery.retry
+
+
+def test_repeated_stalls_back_off_and_require_updated_map():
+    monitor = Feedback()
+    samples = {key: (None, 1.) for key in (
+        '/map', '/camera/depth/image_raw', '/wheel/odom_raw', '/odometry/filtered')}
+    for t, delay in enumerate((2, 4, 8, 16, 16), 1):
+        start = 20. * t
+        monitor.stop(start, (0., 0., 0.), stalled=True)
+        assert monitor.delay == delay
+        assert monitor.waiting(start + .1, 0., 0., samples)
+        assert monitor.waiting(start + delay, 0., 0., samples)
+        samples = dict.fromkeys(samples, (None, start + delay))
+        assert not monitor.waiting(start + delay, 0., 0., samples)
+
+
+def test_link_stall_reset_and_motor_disable(controller):
+    from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+    node, tick, _ = controller
+    node.guard.allowed.return_value = np.ones(5, bool)
+
+    def report(t, count, motor='enabled', command='0.0'):
+        fields = dict(connected='true', motor_state=motor, last_frame_age_s='0.02',
+                      valid_frame_count=str(count), cmd_vel_received_count=str(count),
+                      command_frame_sent_count=str(count), last_command_linear_x_m_s=command,
+                      last_command_angular_z_rad_s='0.0')
+        status = DiagnosticStatus(name='chassis_driver/serial_feedback',
+                                  values=[KeyValue(key=k, value=v) for k, v in fields.items()])
+        node.feedback.diagnostics(DiagnosticArray(status=[status]), t)
+
+    report(8., 50)
+    report(9., 60)
+    assert tick(9.1) == .09
+    report(10., 60)
+    assert tick(10.1) == 0.
+    assert 'chassis' in node.status
+    report(11., 1)
+    assert tick(11.1) == 0.
+    report(12., 11, motor='disabled')
+    assert tick(12.1) == 0.
+    report(13., 21, command='0.09')
+    assert tick(13.1) == 0.
+    assert tick(13.8) == 0.
+    report(14., 31)
+    assert tick(14.1) == .09
+    assert tick(17.) == 0.
+
+
+def test_forward_stall_and_velocity_conflict_are_recoverable(controller):
+    node, tick, _ = controller
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(10.) == .09
+    assert tick(13.2) == 0.
+    assert 'no odometry progress' in node.status
+    assert tick(14.) == 0.
+    assert tick(15.3) == .09
+    node.count_publishers.return_value = 2
+    assert tick(16.) == 0.
+    assert tick(20.) == 0.
+    node.count_publishers.return_value = 1
+    assert tick(20.1) == 0.
+    assert tick(20.7) == .09
+
+
+def test_no_safe_forward_arc_can_trigger_checked_reverse(controller):
+    node, tick, _ = controller
+    node.guard.allowed.return_value = np.ones(5, bool)
+    node.update_plan.return_value = None
+    node.grid.safe_step = Mock(return_value=False)
+    assert tick(10.) == 0.
+    assert tick(12.1) == 0.
+    assert tick(12.6) == -.06

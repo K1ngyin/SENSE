@@ -24,8 +24,10 @@ class ReverseRecovery:
         self.active = False
         self.wait_until_ns = None
         self.fault = None
+        self.retry = False
 
     def forward(self, now, local):
+        self.retry = False
         self.trail.append((now, local))
         # Returning to the same blockage must not create a back-and-forth loop.
         if self.origin and math.dist(local[:2], self.origin[:2]) > 0.30:
@@ -45,16 +47,19 @@ class ReverseRecovery:
     def interrupt(self, ros_ns, depth_timeout):
         self.blocked = None
         if self.active and not depth_timeout:
+            self.retry = True
             self.active = False
             self.wait_until_ns = ros_ns
 
-    def finish(self, ros_ns, reason):
+    def finish(self, ros_ns, reason, *, retry=False):
+        self.retry = retry
         self.active = False
         self.wait_until_ns = ros_ns
         return reason
 
     def step(self, now, ros_ns, frame_ns, local, vx, blocked, grid, pose):
         """Return a status while handling recovery, or None for normal planning."""
+        self.fault = None
         if self.wait_until_ns is not None:
             if abs(vx) > 0.015:
                 self.wait_until_ns = ros_ns
@@ -63,7 +68,8 @@ class ReverseRecovery:
             self.wait_until_ns = None
 
         if not self.active:
-            if not blocked or not self.distance or self.origin is not None or abs(vx) > 0.015:
+            if (not blocked or not self.distance or abs(vx) > 0.015
+                    or (self.origin is not None and not self.retry)):
                 self.blocked = None
                 return None
             if self.blocked is None:
@@ -71,12 +77,24 @@ class ReverseRecovery:
             since, first = self.blocked
             if now - since < 0.4 or frame_ns <= first:
                 return 'recovering: confirming depth blockage'
-            if not self.recent_path(now, local):
-                return 'stopped: no recent reverse path'
-            if not grid.safe_reverse(pose, self.distance + self.braking_room(vx)):
+            if self.retry:
+                # Only resume the unfinished portion of the original, checked path.
+                back, side = displacement(self.origin, local)
+                if (back < -0.02 or back >= self.distance or abs(side) > 0.04
+                        or math.cos(local[2] - self.origin[2]) < math.cos(0.15)):
+                    self.retry = False
+                    return 'stopped: reverse path changed'
+            else:
+                if not self.recent_path(now, local):
+                    return 'stopped: no recent reverse path'
+                back = 0.
+            if not grid.safe_reverse(pose, self.distance - back + self.braking_room(vx)):
                 return 'stopped: rear corridor blocked or unknown'
             self.active = True
-            self.started, self.origin = now, local
+            if not self.retry:
+                self.origin = local
+            self.retry = False
+            self.started, self.start_back = now, back
             self.blocked = None
             self.trail.clear()
         else:
@@ -86,16 +104,17 @@ class ReverseRecovery:
             if (back < -0.02 or vx > 0.04 or abs(side) > 0.04
                     or math.cos(local[2] - self.origin[2]) < math.cos(0.15)):
                 self.fault = 'stopped: reverse motion mismatch'
-            elif elapsed > 2.0 and back < 0.015:
-                self.fault = 'stopped: no reverse progress'
-            if self.fault:
                 return self.finish(ros_ns, self.fault)
+            if elapsed > 2.0 and back - self.start_back < 0.015 and back < self.distance:
+                self.fault = 'stopped: no reverse progress'
+                return self.finish(ros_ns, self.fault, retry=True)
             if back >= self.distance:
                 return self.finish(ros_ns, 'recovering: reverse distance reached')
             if elapsed >= DEFAULTS['reverse_timeout_s']:
-                return self.finish(ros_ns, 'stopped: reverse timeout')
+                self.fault = 'stopped: reverse timeout'
+                return self.finish(ros_ns, self.fault, retry=True)
             if not grid.safe_reverse(pose, self.distance - back + self.braking_room(vx)):
-                return self.finish(ros_ns, 'stopped: rear corridor blocked or unknown')
+                return self.finish(ros_ns, 'stopped: rear corridor blocked or unknown', retry=True)
         return 'recovering: reversing for new depth'
 
     def braking_room(self, vx):
