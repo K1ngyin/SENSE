@@ -20,6 +20,17 @@ ros2 pkg executables sense_explore
 
 ## 2. 启动
 
+### 一键启动实车探索
+
+在香橙派图形桌面的终端执行（RViz 需要图形环境）：
+
+```bash
+bash ~/project/SENSE/ros2_ws/src/sense_explore/start_explore.sh
+```
+
+脚本先构建 sense_explore 及其依赖，再依次启动 RViz 和 SLAM，等待 `/map` 第一条消息后启动实车探索；日志会交错显示。实车探索使用 `move:=true` 和 `speed:=0.09`，输入就绪后小车会自动移动。按 `Ctrl+C` 先关闭探索，再关闭 RViz 和 SLAM；关闭终端也会触发清理，建议优先使用 `Ctrl+C` 并等待关闭完成。需要单独查看日志或预览路径时，使用下面的分终端步骤。
+
+
 终端 1 和 2 都在香橙派上运行。远程操作时，在电脑上打开两个终端，分别执行 `ssh ucas@100.84.21.48` 登录。
 
 ### 终端 1｜启动 SLAM
