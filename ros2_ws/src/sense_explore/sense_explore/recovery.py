@@ -1,0 +1,104 @@
+"""One bounded retreat along recently traversed, mapped space."""
+from collections import deque
+import math
+
+from chassis_driver.autonomous_explore import DEFAULTS
+
+
+def displacement(origin, pose):
+    x, y, yaw = origin
+    dx, dy = pose[0] - x, pose[1] - y
+    c, s = math.cos(yaw), math.sin(yaw)
+    return -(c*dx + s*dy), c*dy - s*dx
+
+
+class ReverseRecovery:
+    def __init__(self, distance, speed):
+        if not 0. <= distance <= 0.20:
+            raise ValueError('reverse_distance must be in [0, 0.20] m')
+        self.distance = distance
+        self.speed = min(speed, DEFAULTS['reverse_speed_mps'])
+        self.trail = deque(maxlen=120)
+        self.blocked = None
+        self.origin = None
+        self.active = False
+        self.wait_until_ns = None
+        self.fault = None
+
+    def forward(self, now, local):
+        self.trail.append((now, local))
+        # Returning to the same blockage must not create a back-and-forth loop.
+        if self.origin and math.dist(local[:2], self.origin[:2]) > 0.30:
+            self.origin = None
+
+    def recent_path(self, now, local):
+        for t, previous in reversed(self.trail):
+            if now - t > 12.:
+                break
+            back, side = displacement(local, previous)
+            if abs(side) > 0.08:
+                break
+            if back >= self.distance:
+                return back <= self.distance + 0.12
+        return False
+
+    def interrupt(self, ros_ns, depth_timeout):
+        self.blocked = None
+        if self.active and not depth_timeout:
+            self.active = False
+            self.wait_until_ns = ros_ns
+
+    def finish(self, ros_ns, reason):
+        self.active = False
+        self.wait_until_ns = ros_ns
+        return reason
+
+    def step(self, now, ros_ns, frame_ns, local, vx, blocked, grid, pose):
+        """Return a status while handling recovery, or None for normal planning."""
+        if self.wait_until_ns is not None:
+            if abs(vx) > 0.015:
+                self.wait_until_ns = ros_ns
+            if abs(vx) > 0.015 or frame_ns <= self.wait_until_ns:
+                return 'recovering: waiting for new depth after reverse'
+            self.wait_until_ns = None
+
+        if not self.active:
+            if not blocked or not self.distance or self.origin is not None or abs(vx) > 0.015:
+                self.blocked = None
+                return None
+            if self.blocked is None:
+                self.blocked = now, frame_ns
+            since, first = self.blocked
+            if now - since < 0.4 or frame_ns <= first:
+                return 'recovering: confirming depth blockage'
+            if not self.recent_path(now, local):
+                return 'stopped: no recent reverse path'
+            if not grid.safe_reverse(pose, self.distance + self.braking_room(vx)):
+                return 'stopped: rear corridor blocked or unknown'
+            self.active = True
+            self.started, self.origin = now, local
+            self.blocked = None
+            self.trail.clear()
+        else:
+            ros_ns = max(ros_ns, frame_ns)
+            back, side = displacement(self.origin, local)
+            elapsed = now - self.started
+            if (back < -0.02 or vx > 0.04 or abs(side) > 0.04
+                    or math.cos(local[2] - self.origin[2]) < math.cos(0.15)):
+                self.fault = 'stopped: reverse motion mismatch'
+            elif elapsed > 2.0 and back < 0.015:
+                self.fault = 'stopped: no reverse progress'
+            if self.fault:
+                return self.finish(ros_ns, self.fault)
+            if back >= self.distance:
+                return self.finish(ros_ns, 'recovering: reverse distance reached')
+            if elapsed >= DEFAULTS['reverse_timeout_s']:
+                return self.finish(ros_ns, 'stopped: reverse timeout')
+            if not grid.safe_reverse(pose, self.distance - back + self.braking_room(vx)):
+                return self.finish(ros_ns, 'stopped: rear corridor blocked or unknown')
+        return 'recovering: reversing for new depth'
+
+    def braking_room(self, vx):
+        speed = max(self.speed, abs(vx))
+        return (DEFAULTS['braking_margin_m'] + speed * DEFAULTS['reaction_time_s']
+                + speed**2 / (2 * DEFAULTS['braking_deceleration_mps2']))

@@ -8,6 +8,7 @@ from .planner import arcs
 class DepthGuard:
     def __init__(self):
         self.intrinsics = None
+        self.nearby = False
         self.routes = arcs(np.linspace(0., 0.55, 23))
         # Look past the Astra near blind zone at several heights above the floor.
         self.probes = np.stack(np.meshgrid([0.58, 0.72, 0.9],
@@ -23,6 +24,9 @@ class DepthGuard:
             self.camera = DepthProjection(info)
             self.intrinsics = key
         depth = self.camera.image_in_meters(image)
+        # Missing depth alone must never initiate a reverse maneuver.
+        samples = depth[self.camera.rows, self.camera.columns]
+        self.nearby = np.count_nonzero((samples > 0.) & (samples <= 1.05)) >= 20
         rot, offset = sensor_pose(transform)
         visible = self.camera.visible(self.probes, depth, rot, offset).any(axis=2)
         covered = visible[:, 2] & (visible.sum(axis=1) >= 4)

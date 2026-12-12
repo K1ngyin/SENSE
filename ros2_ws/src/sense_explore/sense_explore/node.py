@@ -20,6 +20,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from .depth import DepthGuard
 from .motion_log import MotionLog
 from .planner import CURVATURES, Grid, Planner
+from .recovery import ReverseRecovery
 
 
 def planar(position, q):
@@ -35,6 +36,10 @@ def difference(a, b):
     return math.atan2(math.sin(a-b), math.cos(a-b))
 
 
+class DepthTimeout(ValueError):
+    """A temporary gap in the front camera stream."""
+
+
 class Explorer(Node):
     def __init__(self):
         super().__init__('sense_explore')
@@ -43,6 +48,8 @@ class Explorer(Node):
         self.sign = -1. if self.declare_parameter('right_turn_positive', True).value else 1.
         if not 0.0 < self.speed <= 0.10:
             raise ValueError('speed must be in (0, 0.10] m/s')
+        distance = self.declare_parameter('reverse_distance', 0.20).value
+        self.recovery = ReverseRecovery(distance, self.speed)
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.samples = {}
@@ -85,9 +92,10 @@ class Explorer(Node):
             msg, received = self.samples[topic]
             if monotonic() - received <= timeout and -0.15 <= self.age(msg.header) <= timeout:
                 return msg
-        raise ValueError('waiting for fresh ' + topic)
+        error = DepthTimeout if topic == '/camera/depth/image_raw' else ValueError
+        raise error('waiting for fresh ' + topic)
 
-    def output(self, state, steering=None):
+    def output(self, state, steering=None, *, reverse=False):
         if state != self.status:
             self.get_logger().info(state)
             self.status = state
@@ -97,7 +105,9 @@ class Explorer(Node):
         msg = None
         if self.cmd is not None:
             msg = Twist()
-            if steering is not None:
+            if reverse:
+                msg.linear.x = -self.recovery.speed
+            elif steering is not None:
                 msg.linear.x = self.speed
                 msg.angular.z = float(self.sign * self.speed * CURVATURES[steering])
             self.cmd.publish(msg)
@@ -150,7 +160,19 @@ class Explorer(Node):
             self.control()
         except (ValueError, TypeError, TransformException, cv2.error) as exc:
             self.selected = None
-            self.output(str(exc).splitlines()[0])
+            # A dropped depth frame pauses motion without resetting the retreat
+            # origin or deadline. Other input faults terminate the maneuver.
+            reason = str(exc).splitlines()[0]
+            self.recovery.interrupt(self.get_clock().now().nanoseconds, isinstance(exc, DepthTimeout))
+            self.output(reason)
+
+    def validate_motion(self, now):
+        if monotonic() - now > 0.20:
+            raise ValueError('processing timeout')
+        self.sample('/camera/depth/image_raw', 0.35)
+        self.sample('/wheel/odom_raw', 0.4)
+        self.sample('/odometry/filtered', 0.4)
+        self.sample('/map', 4.5)
 
     def control(self):
         if self.fault:
@@ -182,8 +204,9 @@ class Explorer(Node):
             self.pause = now
         # Let the 1 Hz mapper integrate a stationary frame at each new viewpoint.
         ax, ay, aa = self.anchor
-        if self.pause is None and (math.hypot(local[0]-ax, local[1]-ay) >= 0.8
-                                   or abs(difference(local[2], aa)) >= 0.62):
+        if (self.pause is None and not self.recovery.active
+                and (math.hypot(local[0]-ax, local[1]-ay) >= 0.8
+                     or abs(difference(local[2], aa)) >= 0.62)):
             self.pause = now
             self.selected = None
         if self.pause is not None:
@@ -210,8 +233,25 @@ class Explorer(Node):
         camera = self.tf.lookup_transform('base_link', image.header.frame_id,
                                           Time.from_msg(image.header.stamp))
         allowed = self.guard.allowed(image, info, camera.transform, max(self.speed, abs(vx)))
-        if not allowed.any():
+        blocked = not allowed.any()
+        if blocked and (self.selected is not None or self.pending is not None):
+            # Never reuse a route computed before backing away.
+            if self.pending is not None:
+                self.pending.cancel()
+                self.pending = None
             self.selected = None
+            self.plan_time = -math.inf
+            self.preview([])
+        if self.move:
+            state = self.recovery.step(
+                now, self.get_clock().now().nanoseconds, Time.from_msg(image.header.stamp).nanoseconds,
+                local, vx, blocked and self.guard.nearby, self.grid, pose)
+            if state is not None:
+                if self.recovery.active:
+                    self.validate_motion(now)
+                self.fault = self.recovery.fault
+                return self.output(state, reverse=self.recovery.active)
+        if blocked:
             return self.output('stopped: insufficient depth clearance')
         steering = self.update_plan(self.grid, pose, allowed, now)
         if steering is None:
@@ -220,12 +260,7 @@ class Explorer(Node):
             return self.output('stopped: map blocks current arc')
         if not self.move:
             return self.output('preview only: /explore/path')
-        if monotonic() - now > 0.20:
-            raise ValueError('processing timeout')
-        self.sample('/camera/depth/image_raw', 0.35)
-        self.sample('/wheel/odom_raw', 0.4)
-        self.sample('/odometry/filtered', 0.4)
-        self.sample('/map', 4.5)
+        self.validate_motion(now)
         if self.driving is None:
             self.driving = now, local[0], local[1]
         direction = np.sign(CURVATURES[steering])
@@ -241,6 +276,7 @@ class Explorer(Node):
                 return self.output(self.fault)
             if progress > 0.4:
                 self.turn_start = direction, local[2], now
+        self.recovery.forward(now, local)
         self.output('exploring', steering)
 
 

@@ -76,6 +76,30 @@ class Grid:
         j, i, inside = self.index(x + c*dx - s*dy, y + s*dx + c*dy)
         return (inside & self.free[j, i] & (self.clear[j, i] > 0)).all()
 
+    def safe_reverse(self, pose, distance):
+        """Require known free cells across the entire straight swept footprint."""
+        x, y, yaw = pose
+        dx, dy = x - self.x0, y - self.y0
+        u = (self.c * dx + self.s * dy) / self.r
+        v = (self.c * dy - self.s * dx) / self.r
+        c = self.c * math.cos(yaw) + self.s * math.sin(yaw)
+        s = self.c * math.sin(yaw) - self.s * math.cos(yaw)
+        # Pad by half the cell diagonal so even a corner overlap counts.
+        pad = DEFAULTS['footprint_margin_m'] + self.r / math.sqrt(2)
+        rear = DEFAULTS['rear_extent_m'] + distance + pad
+        front = DEFAULTS['front_extent_m'] + pad
+        side = DEFAULTS['half_width_m'] + pad
+        radius = math.ceil(math.hypot(max(rear, front), side) / self.r) + 1
+        offsets = np.arange(-radius, radius + 1)
+        i, j = np.meshgrid(math.floor(u) + offsets, math.floor(v) + offsets)
+        a, b = (i + 0.5 - u) * self.r, (j + 0.5 - v) * self.r
+        along, across = c*a + s*b, c*b - s*a
+        swept = (along >= -rear) & (along <= front) & (np.abs(across) <= side)
+        i, j = i[swept], j[swept]
+        if ((i < 0) | (i >= self.w) | (j < 0) | (j >= self.h)).any():
+            return False
+        return self.free[j, i].all()
+
     def turn_space(self, pose):
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)

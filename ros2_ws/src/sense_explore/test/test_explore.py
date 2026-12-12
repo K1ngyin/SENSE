@@ -85,6 +85,8 @@ def test_depth_guard():
     depth[50:70, 70:90] = 420
     image.data = depth.tobytes()
     assert not guard.allowed(image, info, tf, .09).any()
+    assert guard.nearby
     depth.fill(0)
     image.data = depth.tobytes()
     assert not guard.allowed(image, info, tf, .09).any()
+    assert not guard.nearby
