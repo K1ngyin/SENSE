@@ -79,7 +79,7 @@ class RosStack:
                 "source /opt/ros/humble/setup.bash && "
                 f"source '{ROOT}/ros2_ws/install/setup.bash' && "
                 f"export SENSE_PROJECT_ROOT='{ROOT}' && "
-                f"exec ros2 launch '{ROOT}/cloud_agent/deploy/board.launch.py' "
+                f"exec ros2 launch '{ROOT}/web/deploy/board.launch.py' "
                 + " ".join(args)
             )
             command.extend(["/bin/bash", "-lc", shell_command])

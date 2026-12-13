@@ -23,4 +23,4 @@ cd ~/project/SENSE
 ./start_all.sh
 ```
 
-使用 `./start_all.sh status` 检查服务。关闭前台脚本或运行 `./start_all.sh stop` 会结束网关和它启动的会话。首次部署需要构建 ROS 工作区，将 `cloud_agent/deploy/sense-agent.service` 安装到 `~/.config/systemd/user/` 并运行 `systemctl --user daemon-reload`。网关地址和端口仍从 `~/.config/sense-agent/gateway.env` 的 `SENSE_AGENT_BIND`、`SENSE_AGENT_PORT` 读取。
+使用 `./start_all.sh status` 检查服务。关闭前台脚本或运行 `./start_all.sh stop` 会结束网关和它启动的会话。首次部署需要构建 ROS 工作区，将 `web/deploy/sense-agent.service` 安装到 `~/.config/systemd/user/` 并运行 `systemctl --user daemon-reload`。网关地址和端口仍从 `~/.config/sense-agent/gateway.env` 的 `SENSE_AGENT_BIND`、`SENSE_AGENT_PORT` 读取。

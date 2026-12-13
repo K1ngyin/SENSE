@@ -6,8 +6,8 @@
 
 | 已有资产 | 现状与可复用部分 | 还缺什么 |
 |---|---|---|
-| `cloud_agent/intent.py`、`agent.py` | 模型只能选择受约束的 `select_task`；代码已实现查询、多个对象选择、目标生成和异步状态等工作流 | 当前不是 LangGraph；模型不能生成坐标或直接下发运动 |
-| `cloud_agent/transport.py` | 标准库 HTTP 服务、单机器人拉取 `/v1/poll` 和 `/v1/result`、令牌、截止时间、单次投递及超时执行未知 | 当前内存态、单待处理请求；不是 FastAPI，也不是持久化的 ROS 桥；不能宣称端到端恰好一次 |
+| 早期 Agent 的 `intent.py`、`agent.py` | 模型只能选择受约束的 `select_task`；代码已实现查询、多个对象选择、目标生成和异步状态等工作流 | 当前不是 LangGraph；模型不能生成坐标或直接下发运动 |
+| 早期 Agent 的 `transport.py` | 标准库 HTTP 服务、单机器人拉取 `/v1/poll` 和 `/v1/result`、令牌、截止时间、单次投递及超时执行未知 | 当前内存态、单待处理请求；不是 FastAPI，也不是持久化的 ROS 桥；不能宣称端到端恰好一次 |
 | `sense_slam/semantic/semantic_map_node.py` | YOLOv8n、RGB-D 投影、TF、跨帧关联、RTAB-Map 关键帧优化；`/semantic_map/objects` 发布 JSON | 示例 `save/maps/20261209_135553_251469/semantic_map.json` 包含 `id/category/map_xyz_m/confidence/observations/last_stamp_ns`，无物体尺寸、语义房间或稳定跨运行 ID；不能把点当作边界 |
 | `chassis_driver/autonomous_explore.py` | 基于深度图的局部避障、访问栅格、后向扫描检查、速度命令和停止逻辑 | 访问网格不是占据地图；不是 Frontier、全局导航或通用 Action。不能将其包装后声称可到达任意语义目标 |
 | SLAM 和底盘 | `/map`、`map→odom→base_link`、深度、`/scan`、`/odom`；底盘 `/cmd_vel` 超时默认 0.5 s，速度上限配置 0.2 m/s、0.5 rad/s | 定位有效性、独立安全监督、命令仲裁、真实可达性和闭环目标执行均需实现并验证 |
@@ -71,7 +71,7 @@ Pydantic 定义 `TaskIntent`：`task` 枚举，`category`、`region`、`referenc
 
 ## 8. 建议改动与交付顺序
 
-1. **契约与只读接入**：新增 `sense_interfaces`、机器人语义查询适配器、版本管理及类别/区域配置；先录制真实 topic 校验消息和时间、QoS、TF，建立 fixture。保留 `cloud_agent` 现有模拟与只读链路。
+1. **契约与只读接入**：新增 `sense_interfaces`、机器人语义查询适配器、版本管理及类别/区域配置；先录制真实 topic 校验消息和时间、QoS、TF，建立 fixture。保留已有模拟和只读链路。
 2. **本地运动基础**：安装并配置 Nav2，明确定位模式、footprint、costmap、命令仲裁和独立安全监督；实现可取消 Action。仅仿真/架空验证后进入低速场地。
 3. **目标生成**：实现 B 的来源、距离变换、候选采样、碰撞检查及 Nav2 可达性验证；对版本和时效进行失效处理。
 4. **云端编排**：引入 Pydantic/FastAPI/LangGraph，迁移既有 `agent.py` 规则为有界节点，兼容现有传输接口；补持久化与重启对账。查询、澄清、取消先于运动功能联调。
@@ -81,7 +81,7 @@ Pydantic 定义 `TaskIntent`：`task` 枚举，`category`、`region`、`referenc
 
 | 层次 | 必测场景和通过条件 |
 |---|---|
-| 解析与协议 | 非法字段、歧义、提示注入、模型超时均不产生运动；同幂等键同参数复用，冲突拒绝；原有 `python3 -m unittest discover -s cloud_agent -p 'test_*.py' -v` 继续通过 |
+| 解析与协议 | 非法字段、歧义、提示注入、模型超时均不产生运动；同幂等键同参数复用，冲突拒绝；原有 `python3 -m unittest discover -s web/tests/backend -p 'test_*.py' -v` 继续通过 |
 | 语义和坐标 | 用真实 rosbag 对齐 RGB-D、TF、回环前后对象；已知地标测坐标误差；不同 epoch 不复用 ID；区域未知及类别不支持如实返回 |
 | 几何与规划 | 测旋转地图原点、地图边缘、未知格、狭窄通道、多边形 footprint、无物体轮廓、目标在障碍内部、回环改图；所有返回目标均可复核足迹和实际规划路径 |
 | 联调与故障 | 延迟/断网、重复投递、桥和服务重启、目标过期、定位丢失、深度/激光中断、动态障碍、取消超时；未知执行不重复启动，运动故障本地停车且状态可对账 |
