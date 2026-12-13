@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SENSE · 手动导航</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/api.js"></script>
+  <script defer src="/navigation.js"></script>
+</head>
+<body>
+  <main data-navigation="manual">
+  <nav class="pages" aria-label="功能页面">
+    <a href="/">建图与 Rosbag</a>
+    <a href="/manual-navigation.html" aria-current="page">手动导航</a>
+    <a href="/language-navigation.html">自然语言导航</a>
+  </nav>
+    <h1>手动导航</h1>
+    <p id="error" role="alert" hidden></p>
+    <section class="manual-navigation" aria-labelledby="manual-title">
+      <header>
+        <h2 id="manual-title">RViz 选点导航</h2>
+        <span id="navigation-state" class="status" role="status">连接中</span>
+      </header>
+      <label for="slam-map">SLAM 地图</label>
+      <select id="slam-map" disabled><option value="">正在读取…</option></select>
+      <p class="navigation-note">在计算板 RViz 确认定位后，用 Nav2 Goal 选点。</p>
+      <div class="actions">
+        <button id="start-navigation" type="button" data-start disabled>启动导航</button>
+        <button id="stop-navigation" type="button" disabled>结束</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

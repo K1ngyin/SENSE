@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SENSE · 自然语言导航</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/api.js"></script>
+  <script defer src="/navigation.js"></script>
+</head>
+<body>
+  <main data-navigation="language">
+  <nav class="pages" aria-label="功能页面">
+    <a href="/">建图与 Rosbag</a>
+    <a href="/manual-navigation.html">手动导航</a>
+    <a href="/language-navigation.html" aria-current="page">自然语言导航</a>
+  </nav>
+    <h1>自然语言导航</h1>
+    <p id="error" role="alert" hidden></p>
+    <div class="operations">
+      <section aria-labelledby="semantic-title">
+        <header><h2 id="semantic-title">语义地图</h2></header>
+        <label for="slam-map">SLAM 地图</label>
+        <select id="slam-map" disabled><option value="">正在读取…</option></select>
+        <div class="semantic-preview">
+          <img id="semantic-image" alt="所选 SLAM 地图的语义标注图" hidden>
+          <p id="semantic-status" role="status">请选择地图</p>
+        </div>
+      </section>
+      <section class="command-panel" aria-labelledby="command-title">
+        <header><h2 id="command-title">命令对话</h2></header>
+        <p class="navigation-note">页面预览。命令可添加到对话，实际执行待接入。</p>
+        <div id="conversation" class="conversation" role="log" aria-label="本页命令"></div>
+        <form id="command-form">
+          <label for="instruction">导航命令</label>
+          <textarea id="instruction" rows="3" maxlength="1000" required placeholder="例如：找到行李箱并导航到附近"></textarea>
+          <div class="actions"><button id="send-command" type="submit" data-start disabled>发布命令</button></div>
+        </form>
+        <dl class="results">
+          <div><dt>查询结果</dt><dd class="status">未执行</dd></div>
+          <div><dt>导航结果</dt><dd class="status">未执行</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

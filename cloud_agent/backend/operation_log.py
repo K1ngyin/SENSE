@@ -14,6 +14,9 @@ HTTP_ACTIONS = {
     ("POST", "/api/bags/events"): "console_event",
     ("POST", "/api/bags/start"): "start_bag",
     ("POST", "/api/bags/stop"): "stop_bag",
+    ("POST", "/api/navigation/events"): "navigation_event",
+    ("POST", "/api/navigation/start"): "start_navigation",
+    ("POST", "/api/navigation/stop"): "stop_navigation",
 }
 
 

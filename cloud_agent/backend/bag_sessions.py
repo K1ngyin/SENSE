@@ -22,6 +22,7 @@ MAP_DIR = ROOT / "save" / "maps"
 SLAM = ROOT / "ros2_ws" / "src" / "sense_slam"
 EXPLORE = ROOT / "ros2_ws" / "src" / "sense_explore"
 EXPLORATION_VELOCITY = "/sense/web_explore/cmd_vel"
+NAVIGATION_VELOCITY = "/sense/web_navigation/cmd_vel"
 REBUILD_TOPICS = (
     "/camera/color/image_raw", "/camera/color/camera_info", "/camera/depth/image_raw",
     "/wheel/odom_raw", "/imu/data_raw", "/tf_static",
@@ -184,32 +185,38 @@ class Run:
     map_path: str | None = None
     semantic_map_path: str | None = None
     recording_path: str | None = None
+    selected_map: Path | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def selected_map_id(self):
+        return self.selected_map.relative_to(MAP_DIR.resolve()).as_posix() if self.selected_map else None
 
     def public(self, active):
         return {"id": self.id, "mode": self.mode, "bag": self.bag.name if self.bag else None, "phase": self.phase,
                 "active": active, "message": self.message, "map_path": self.map_path,
+                "selected_map": self.selected_map_id,
                 "semantic_map_path": self.semantic_map_path, "recording_path": self.recording_path}
 
 
 class BagSessions:
     def __init__(self, operation_log):
         self.log = operation_log
-        self.explore_enabled = os.environ.get("SENSE_MOTION_ENABLED") == "1"
+        self.motion_enabled = os.environ.get("SENSE_MOTION_ENABLED") == "1"
         self.run = None
         self.task = None
 
     def state(self):
         return self.run.public(not self.task.done()) if self.run else None
 
-    def start(self, mode, bag):
+    def start(self, mode, bag=None, *, selected_map=None):
         if self.task and not self.task.done():
             raise ValueError("请先结束当前操作。")
-        if mode == "explore" and not self.explore_enabled:
-            raise ValueError("板端运动权限已关闭，暂无法启动自主探索。")
+        if mode in {"explore", "navigation"} and not self.motion_enabled:
+            raise ValueError("板端运动权限已关闭。")
         if mode == "rebuild" and not bag.can_rebuild:
             raise ValueError("该 rosbag 缺少重建地图所需的话题。")
-        self.run = Run(mode, bag)
+        self.run = Run(mode, bag, selected_map=selected_map)
         self.task = asyncio.create_task(self._work(self.run))
         self._update(self.run, "starting")
         return self.state()
@@ -232,12 +239,14 @@ class BagSessions:
         run.phase, run.message = phase, message
         self.log.write("bag.status", run_id=run.id, mode=run.mode, bag=run.bag.name if run.bag else None,
                        phase=phase, message=message, map_path=run.map_path,
+                       selected_map=run.selected_map_id,
                        semantic_map_path=run.semantic_map_path, recording_path=run.recording_path)
 
     async def _work(self, run):
         work_dir = self.log.directory / "runs" / run.id
         map_file = MAP_DIR / run.id / f"sense_slam_{run.id}.db"
         exploring = run.mode == "explore"
+        navigating = run.mode == "navigation"
         recording = run.mode in {"record", "explore"}
         record_topics = (*RECORD_TOPICS, "/explore/path") if exploring else RECORD_TOPICS
         recording_dir = BAG_DIR / f"slam_{run.id}"
@@ -258,8 +267,6 @@ class BagSessions:
             env["SENSE_SLAM_RUN_ID"] = run.id
             work_dir.mkdir(mode=0o700, parents=True)
             env["ROS_LOG_DIR"] = str(work_dir)
-            config = work_dir / "desktop.rviz"
-            make_rviz_config(config, run.mode, record_topics if recording else run.bag.topics)
             with (work_dir / "ros.log").open("ab") as output:
                 async def spawn(*args):
                     return await asyncio.create_subprocess_exec(
@@ -267,6 +274,25 @@ class BagSessions:
                         stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
                     )
 
+                if navigating:
+                    env["SENSE_SLAM_LOG_DIR"] = str(work_dir)
+                    slam = await spawn(
+                        "ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
+                        "navigation:=true", "nav_rviz:=true", f"database_path:={run.selected_map}",
+                        f"chassis_cmd_vel_topic:={NAVIGATION_VELOCITY}",
+                        f"navigation_output_topic:={NAVIGATION_VELOCITY}",
+                    )
+                    if not run.stop.is_set():
+                        self._update(run, "running")
+                    stop = watch(run.stop.wait())
+                    exited = watch(slam.wait())
+                    done, _ = await asyncio.wait({stop, exited}, return_when=asyncio.FIRST_COMPLETED)
+                    if exited in done and exited.result() and not run.stop.is_set():
+                        raise RuntimeError("导航程序已退出，请查看板端运行日志。")
+                    return
+
+                config = work_dir / "desktop.rviz"
+                make_rviz_config(config, run.mode, record_topics if recording else run.bag.topics)
                 rviz_clock = "use_sim_time:=false" if recording else "use_sim_time:=true"
                 rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", rviz_clock)
                 if run.stop.is_set():
@@ -351,7 +377,7 @@ class BagSessions:
             await stop_process(explorer)
             await stop_process(stream, timeout=6 if recording else 3)
             await asyncio.gather(stop_process(slam, timeout=12), stop_process(rviz))
-            if slam and not run.map_path:
+            if slam and not navigating and not run.map_path:
                 run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
             if recording and stream:
                 catalog = await asyncio.to_thread(available_bags)

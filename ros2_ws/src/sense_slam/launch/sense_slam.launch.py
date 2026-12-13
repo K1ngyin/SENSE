@@ -1,5 +1,5 @@
 import os
-import sqlite3
+
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter, SetRemap
 from launch_ros.parameter_descriptions import ParameterValue
+from sense_slam.navigation_map import validate_navigation_map
 
 
 def _include(package, launch_file, launch_arguments=None, *, condition=None):
@@ -90,23 +91,7 @@ def _launch_odometry(context, ekf_config, visual_config, visual_odometry):
 def _prepare_navigation(context):
     # Validate before opening any hardware, so a typo cannot create an empty map.
     path = Path(LaunchConfiguration("database_path").perform(context)).expanduser().resolve()
-    if not path.is_file():
-        raise RuntimeError(f"Navigation requires database_path:=/path/to/map.db (missing {path})")
-    try:
-        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
-        try:
-            if not db.execute("SELECT 1 FROM Feature LIMIT 1").fetchone():
-                raise RuntimeError("Map has no visual features. Remap with loop_closure:=true.")
-            if not db.execute(
-                "SELECT 1 FROM Data WHERE cell_size > 0 AND "
-                "(ground_cells IS NOT NULL OR obstacle_cells IS NOT NULL "
-                "OR empty_cells IS NOT NULL) LIMIT 1"
-            ).fetchone():
-                raise RuntimeError("Navigation requires a map with occupancy grid data.")
-        finally:
-            db.close()
-    except sqlite3.Error as exc:
-        raise RuntimeError(f"Cannot read RTAB-Map database {path}: {exc}") from exc
+    validate_navigation_map(path)
     return [
         SetLaunchConfiguration("database_path", str(path)),
         SetLaunchConfiguration("localization", "true"),
@@ -203,7 +188,7 @@ def generate_launch_description():
     maps_dir.mkdir(parents=True, exist_ok=True)
     timestamp = os.environ.get("SENSE_SLAM_RUN_ID") or datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir = maps_dir / timestamp
-    logs_dir = run_dir / "logs"
+    logs_dir = Path(os.environ.get("SENSE_SLAM_LOG_DIR") or run_dir / "logs")
     logs_dir.mkdir(parents=True, exist_ok=True)
     default_database_path = run_dir / f"sense_slam_{timestamp}.db"
     chassis_share = get_package_share_directory("chassis_driver")
