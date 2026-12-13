@@ -37,6 +37,10 @@ camera/openni_depth_capture
 /sense_slam.db-*
 /maps/
 
+# Runtime motion and STM32 command logs
+/sense_explore/
+/stm32_commands/
+
 .vscode/
 camera/install_astra_openni_wsl.sh
 rosbag/

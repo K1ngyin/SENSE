@@ -35,7 +35,7 @@ class MotionLog:
         root = Path(os.environ.get('SENSE_PROJECT_ROOT') or '~/project/SENSE').expanduser()
         stamp = datetime.now().astimezone().strftime('%Y%m%d_%H%M%S_%f')
         filename = f'sense_explore_{self.mode}_{stamp}_{os.getpid()}.csv'
-        self.path = root / 'maps' / 'sense_explore' / filename
+        self.path = root / 'sense_explore' / filename
         self.rows = Queue(maxsize=300)
         self.dropped = 0
         self.thread = Thread(target=self._write, name='motion-log', daemon=True)

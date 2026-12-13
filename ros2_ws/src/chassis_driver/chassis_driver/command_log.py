@@ -23,7 +23,7 @@ class CommandLog:
         self.logger = logger
         root = Path(os.environ.get('SENSE_PROJECT_ROOT') or '~/project/SENSE').expanduser()
         stamp = datetime.now().astimezone().strftime('%Y%m%d_%H%M%S_%f')
-        self.path = root / 'maps' / 'sense_explore' / f'stm32_commands_{stamp}_{os.getpid()}.csv'
+        self.path = root / 'stm32_commands' / f'stm32_commands_{stamp}_{os.getpid()}.csv'
         self.start = monotonic_ns()
         self.sequence = 0
         self.feedback = None

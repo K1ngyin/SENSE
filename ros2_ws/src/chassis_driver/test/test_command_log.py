@@ -29,6 +29,7 @@ def test_all_attempts_including_errors_and_shutdown(monkeypatch, tmp_path):
         log.write(port, stop, 'disconnect_stop')
     node._write_shutdown_stop(port)
     log.close()
+    assert log.path.parent == tmp_path / 'stm32_commands'
     with log.path.open(newline='') as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == port.write.call_count == 7
@@ -47,7 +48,7 @@ def test_all_attempts_including_errors_and_shutdown(monkeypatch, tmp_path):
 
 def test_log_directory_failure_does_not_stop_writes(monkeypatch, tmp_path):
     monkeypatch.setenv('SENSE_PROJECT_ROOT', str(tmp_path))
-    (tmp_path / 'maps').touch()
+    (tmp_path / 'stm32_commands').touch()
     log = CommandLog(Mock())
     port = Mock()
     port.write.return_value = 11

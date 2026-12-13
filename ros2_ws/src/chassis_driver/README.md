@@ -93,7 +93,7 @@ ros2 launch chassis_driver keyboard_test.launch.py
 
 ## 控制帧日志
 
-底盘驱动在启动时自动创建 `~/project/SENSE/maps/sense_explore/stm32_commands_<时间戳>_<进程号>.csv`。设置 `SENSE_PROJECT_ROOT` 时使用该项目根目录。串口重连继续写入本次运行的文件。
+底盘驱动在启动时自动创建 `~/project/SENSE/stm32_commands/stm32_commands_<时间戳>_<进程号>.csv`。设置 `SENSE_PROJECT_ROOT` 时使用该项目根目录。串口重连继续写入本次运行的文件。
 
 每个串口写入尝试记录一行，包括周期控制帧、零速帧、超时停车、断连前停车和退出时的三次停车尝试。文件由后台线程写入。磁盘错误会打印提示，控制线程仍可发送停车指令。
 
