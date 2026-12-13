@@ -19,6 +19,17 @@
         <h1>任务控制</h1>
         <button id="stop" class="stop">取消全部任务</button>
       </div>
+      <section class="panel stack-panel">
+        <div class="heading"><h2>机器人服务</h2><span id="stack-state" class="badge">未启动</span></div>
+        <p id="stack-description" class="task-message">请选择启动实时建图或已有地图导航。机器人栈由你在此页面手动启动。</p>
+        <div class="stack-controls">
+          <button id="mapping" class="primary">启动实时建图</button>
+          <label for="database">导航地图</label>
+          <select id="database"><option value="">加载地图列表…</option></select>
+          <button id="navigation">启动地图导航</button>
+          <button id="stop-stack" class="stop" disabled>停止机器人栈</button>
+        </div>
+      </section>
       <dl id="robot-status" class="stats" aria-label="板端状态"></dl>
       <div class="workspace">
         <section class="panel command">

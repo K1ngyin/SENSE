@@ -70,3 +70,24 @@ figcaption, time, .task-message, .empty { color: var(--muted); font-size: .85rem
   .stats { grid-template-columns: 1fr 1fr; }
 }
 
+
+.stack-panel { margin-bottom: 1rem; }
+.stack-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  margin-top: .8rem;
+}
+.stack-controls label { margin: 0; }
+.stack-controls select {
+  min-width: min(100%, 22rem);
+  max-width: 100%;
+  padding: .55rem .7rem;
+  border: 1px solid #9fb4aa;
+  border-radius: .45rem;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+

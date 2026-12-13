@@ -12,6 +12,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .contracts import Intent, Waypoint, normalized
 from .model import ModelUnavailable
+from .operation_log import OperationLog
 from .ros.ros_bridge import RobotError
 
 LOG = logging.getLogger(__name__)
@@ -36,10 +37,23 @@ class Task:
     explored: bool = False
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     runner: asyncio.Task | None = None
+    operation_log: OperationLog | None = field(default=None, repr=False)
+
+    def record(self, event, **fields):
+        if self.operation_log is not None:
+            self.operation_log.write(event, task_id=self.id, **fields)
+
+    def record_status(self):
+        summary = {key: self.data[key] for key in ("map_version", "matched_count", "active_task_id")
+                   if key in self.data}
+        if "options" in self.data:
+            summary["target_ids"] = [option["id"] for option in self.data["options"]]
+        self.record("task.status", status=self.status, message=self.message, **summary)
 
     def finish(self, status, message, **data):
         self.status, self.message, self.data = status, message, data
         self.candidates = {}
+        self.record_status()
 
     def public(self):
         return {
@@ -55,8 +69,9 @@ class GraphState(TypedDict, total=False):
 
 
 class Tasks:
-    def __init__(self, robot, classifier, waypoints):
+    def __init__(self, robot, classifier, waypoints, operation_log=None):
         self.robot, self.classifier, self.waypoints = robot, classifier, waypoints
+        self.operation_log = operation_log
         self.tasks = {}
         self.active_motion = None
         self.closed = False
@@ -91,8 +106,9 @@ class Tasks:
             if old is None:
                 raise RobotError("BUSY", "待处理任务数量已达上限。")
             del self.tasks[old]
-        task = Task(instruction)
+        task = Task(instruction, operation_log=self.operation_log)
         self.tasks[task.id] = task
+        task.record_status()
         task.runner = asyncio.create_task(self.run({"task": task}))
         return task
 
@@ -112,9 +128,11 @@ class Tasks:
 
     async def parse(self, state):
         task = state["task"]
+        task.record("task.step", step="parse_instruction")
         intent = await self.classifier.classify(task.instruction)
         if not task.cancel.is_set():
             task.intent = intent
+            task.record("task.step", step="intent_parsed", intent=intent.model_dump(exclude_none=True))
         return {}
 
     def route(self, state):
@@ -125,6 +143,7 @@ class Tasks:
 
     async def read(self, state):
         task = state["task"]
+        task.record("task.step", step="read", intent=task.intent.task)
         if task.intent.task == "stop":
             active = self.stop(exclude=task)
             if active:
@@ -139,20 +158,22 @@ class Tasks:
 
     @staticmethod
     def offer(task, version, targets, message):
-        task.finish("CONFIRM", message)
-        task.version, task.expires = version, monotonic() + 90
-        task.candidates = {point.id: point for point in targets} if targets else {"explore": None}
-        task.data = {"map_version": version, "options": [
+        candidates = {point.id: point for point in targets} if targets else {"explore": None}
+        options = [
             {"id": key, "label": f"导航到 {target.label}", "region": target.region} if target
             else {"id": key, "label": "探索当前地图，最多 30 秒"}
-            for key, target in task.candidates.items()
-        ]}
+            for key, target in candidates.items()
+        ]
+        task.finish("CONFIRM", message, map_version=version, options=options)
+        task.version, task.expires = version, monotonic() + 90
+        task.candidates = candidates
 
     async def resolve(self, state):
         task = state["task"]
         if task.cancel.is_set():
             return {}
         intent = task.intent
+        task.record("task.step", step="resolve_targets", intent=intent.task, after_exploration=task.explored)
         semantic, source = self.robot.snapshot()
         if semantic is None:
             task.finish("NO_MAP", "暂时没有可查询的语义地图。")
@@ -203,14 +224,19 @@ class Tasks:
         self.active_motion = task
         task.status, task.message = "RUNNING", "正在检查板端状态并提交 Action。"
         task.data = {"map_version": task.version}
+        task.record_status()
         task.runner = asyncio.create_task(self.run({"task": task, "target": task.candidates[target_id]}))
 
     async def execute(self, state):
         task, target = state["task"], state["target"]
+        task.record("task.step", step="execute", target_id=target.id if target else "explore")
         loop = asyncio.get_running_loop()
 
         def update(data):
             if task.status == "RUNNING":
+                phase = data.get("phase")
+                if phase and phase != task.data.get("phase"):
+                    task.record("task.step", step="action_progress", phase=phase)
                 task.data = {"map_version": task.version, **data}
 
         try:
@@ -240,12 +266,15 @@ class Tasks:
                     "STOP_UNCONFIRMED": "请用本地安全控制停止车体并核实。"}
         if task.status in guidance:
             task.data["next"] = guidance[task.status]
+            task.record("task.step", step="recovery_guidance", status=task.status, message=task.data["next"])
         return {}
 
     def cancel(self, task):
         if task.status in {"RUNNING", "CANCELLING"}:
             task.cancel.set()
-            task.status, task.message = "CANCELLING", "已请求取消，正在等待板端确认。"
+            if task.status == "RUNNING":
+                task.status, task.message = "CANCELLING", "已请求取消，正在等待板端确认。"
+                task.record_status()
         elif task.status in {"PARSING", "CONFIRM"}:
             task.cancel.set()
             task.finish("CANCELLED", "已取消尚未下发的任务。")

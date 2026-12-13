@@ -2,8 +2,10 @@
 
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
+import asyncio
 import os
 from pathlib import Path
+from time import monotonic
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -15,7 +17,9 @@ from rclpy.signals import SignalHandlerOptions
 from .api import robot_error, router
 from .contracts import Waypoints
 from .model import DeepSeek
+from .operation_log import OperationLog
 from .ros.ros_bridge import Robot, RobotError
+from .ros_stack import RosStack
 from .workflow import Tasks
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
@@ -34,6 +38,7 @@ def create_app():
 
     @asynccontextmanager
     async def lifespan(app):
+        app.state.ros_stack = RosStack()
         motion = os.environ.get("SENSE_MOTION_ENABLED") == "1"
         state_dir = Path(os.environ.get("SENSE_AGENT_STATE", str(BASE)))
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -46,12 +51,13 @@ def create_app():
                 async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=5), follow_redirects=False) as client:
                     classifier = DeepSeek(client, os.environ.get("DEEPSEEK_API_KEY"),
                                           os.environ.get("SENSE_DEEPSEEK_MODEL", "deepseek-flash"))
-                    app.state.tasks = Tasks(robot, classifier, waypoints)
+                    app.state.tasks = Tasks(robot, classifier, waypoints, app.state.operation_log)
                     app.state.robot = robot
                     try:
                         yield
                     finally:
                         await app.state.tasks.close()
+                        await asyncio.to_thread(app.state.ros_stack.stop)
             finally:
                 robot.close()
         finally:
@@ -59,6 +65,7 @@ def create_app():
 
     app = FastAPI(title="SENSE Agent Gateway", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.operation_log = OperationLog()
 
     @app.middleware("http")
     async def limits(request, call_next):
@@ -77,7 +84,13 @@ def create_app():
             value = lengths[0]
             if not value.isascii() or not value.isdigit() or len(value) > 6 or int(value) > 8192:
                 return JSONResponse({"detail": "请求体过大"}, 413)
-        response = await call_next(request)
+        started = monotonic()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+        finally:
+            app.state.operation_log.http(request, status_code, monotonic() - started)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

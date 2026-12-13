@@ -10,17 +10,15 @@
 
 ## 一键启动计算板
 
-在计算板上执行 `cd /home/ucas/project/SENSE && ./start_all.sh`。脚本启动网页网关、相机和底盘驱动、RTAB-Map、实时语义地图及探索 Action。有默认地图时同时启动 Nav2 视觉定位，不打开 RViz。启动命令保持在前台。按 `Ctrl+C`、关闭终端或退出对应的 SSH 终端会依次停止网页网关和 ROS 2 栈。
+网页网关由计算板上的 ./start_all.sh 启动。机器人服务区域提供实时建图、选择已有地图启动导航和停止机器人栈按钮。关闭运行网关的终端会停止网关和机器人栈。
 
 | 命令 | 用途 |
 | --- | --- |
 | `./start_all.sh status` | 检查网关和 ROS 2 服务 |
 | `./start_all.sh logs` | 同时跟踪两个服务的日志 |
 | `./start_all.sh stop` | 先停止网关，再关闭本脚本启动的 ROS 2 节点 |
-| `./start_all.sh start --mapping` | 新建地图，启动实时语义建图 |
-| `./start_all.sh start --navigation /绝对路径/地图.db` | 指定地图，启动视觉定位和 Nav2 |
 
-在 `~/.config/sense-agent/navigation-map` 写入一行 `save/maps/` 下地图数据库的绝对路径即可设置默认地图。没有该配置时默认实时建图。切换模式前先执行 stop。已有的独立 SLAM、导航、遥控或探索程序应先退出，避免硬件和控制冲突。
+在 `~/.config/sense-agent/navigation-map` 写入一行 `save/maps/` 下地图数据库的绝对路径即可设置默认地图。没有该配置时默认实时建图。切换模式前先在页面停止当前机器人栈。已有的独立 SLAM、导航、遥控或探索程序应先退出，避免硬件和控制冲突。
 
 一键启动时，导航保护节点和探索 Action 分别输出到 `/sense/control/nav_input`、`/sense/control/explore_input`，底盘驱动只订阅本地安全仲裁输出 `/sense/safety/cmd_vel`。本地安全仲裁和运动许可接入后，仍需通过网关里的运动开关和网页确认才能下发 Agent 动作。启动脚本不修改运动开关。Nav2 只有在相机匹配地图并达到原有导航保护条件后才会激活。
 

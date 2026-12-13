@@ -37,6 +37,11 @@ class Selection(StrictModel):
     target_id: Version
 
 
+class ConsoleEvent(StrictModel):
+    action: Literal["page_opened", "page_resumed", "select_map", "select_example"]
+    value: str = Field(default="", max_length=512)
+
+
 class Waypoint(StrictModel):
     id: Version
     label: Label
