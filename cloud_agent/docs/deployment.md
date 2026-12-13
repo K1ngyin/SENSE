@@ -26,7 +26,7 @@
 
 ## 闭环接口
 
-`backend/contracts.py` 校验用户请求、模型意图、地图和停靠点。`backend/model.py` 通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 请求结构化意图。`backend/workflow.py` 使用 LangGraph 编排查询、确认、执行、限时探索后的复查及故障回报。`backend/ros/ros_bridge.py` 订阅板端 ROS 2 数据，通过 Action 启动和取消任务。`backend/ros/explore_server.py` 用 Action 封装现有的 `sense_explore` 控制器。现有模拟、视觉和拉取协议入口仍可分别运行。
+`backend/contracts.py` 校验用户请求、模型意图、地图和停靠点。`backend/model.py` 通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 请求结构化意图。`backend/workflow.py` 使用 LangGraph 编排查询、确认、执行、限时探索后的复查及故障回报。`backend/ros/ros_bridge.py` 订阅板端 ROS 2 数据，通过 Action 启动和取消任务。`backend/ros/explore_server.py` 用 Action 封装现有的 `sense_explore` 控制器。
 
 | 方法 | 接口 | 请求或用途 |
 | --- | --- | --- |
