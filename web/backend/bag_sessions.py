@@ -14,9 +14,11 @@ import subprocess
 
 import yaml
 
+from .output_log import drain_mirrors, mirror_output
 from .operation_log import LOG_TIMEZONE
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKSPACE = ROOT / "ros2_ws"
 BAG_DIR = ROOT / "save" / "rosbag"
 MAP_DIR = ROOT / "save" / "maps"
 SLAM = ROOT / "ros2_ws" / "src" / "sense_slam"
@@ -88,6 +90,8 @@ def desktop_environment():
                             capture_output=True, text=True, check=True, timeout=4)
     desktop = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     env = os.environ.copy()
+    env.pop("DEEPSEEK_API_KEY", None)
+    env.setdefault("PYTHONUNBUFFERED", "1")
     for key in DISPLAY_KEYS:
         env.pop(key, None)
         if desktop.get(key):
@@ -156,11 +160,27 @@ def map_outputs(path):
     return path.relative_to(ROOT).as_posix(), semantic_path
 
 
-async def stop_process(process, timeout=3):
+def make_language_rviz_config(path):
+    config = yaml.safe_load((SLAM / "rviz" / "navigation.rviz").read_text())
+    manager = config["Visualization Manager"]
+    manager["Tools"] = [tool for tool in manager["Tools"] if tool["Class"] != "nav2_rviz_plugins/GoalTool"]
+    config["Panels"] = [panel for panel in config["Panels"] if panel["Class"] != "nav2_rviz_plugins/Navigation 2"]
+    manager["Displays"].append({
+        "Class": "rviz_default_plugins/Marker", "Name": "Semantic goal", "Enabled": True, "Value": True,
+        "Topic": {"Value": "/navigation/semantic_goal", "Durability Policy": "Transient Local",
+                  "Reliability Policy": "Reliable", "History Policy": "Keep Last", "Depth": 1},
+    })
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+
+
+async def stop_process(process, timeout=3, *, group=False):
     if process is None or process.returncode is not None:
         return
     try:
-        process.send_signal(signal.SIGINT)
+        if group:
+            os.killpg(process.pid, signal.SIGINT)
+        else:
+            process.send_signal(signal.SIGINT)
     except ProcessLookupError:
         return
     try:
@@ -174,6 +194,34 @@ async def stop_process(process, timeout=3):
         LOG.warning("Forced shutdown of ROS session process %s", process.pid)
 
 
+async def build_ros_environment(package, env, log_path, stop):
+    command = """source /opt/ros/humble/setup.bash >&2
+colcon build --packages-up-to "$1" >&2
+source install/local_setup.bash >&2
+exec /usr/bin/env -0"""
+    process = await asyncio.create_subprocess_exec(
+        "/bin/bash", "-ec", command, "sense-build", package, cwd=WORKSPACE, env=env,
+        stdin=subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    output = asyncio.create_task(mirror_output(process.stderr, log_path))
+    completed = asyncio.create_task(process.stdout.read())
+    cancelled = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({completed, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+        if stop.is_set():
+            return None
+        stdout = completed.result()
+        if await process.wait():
+            raise RuntimeError(f"ROS 节点构建失败，请查看 runs/{log_path.parent.name}/{log_path.name}。")
+        return dict(os.fsdecode(item).split("=", 1) for item in stdout.split(b"\0") if item)
+    finally:
+        await stop_process(process, timeout=5, group=True)
+        cancelled.cancel()
+        await asyncio.gather(completed, cancelled, return_exceptions=True)
+        await drain_mirrors([output])
+
+
 @dataclass
 class Run:
     mode: str
@@ -185,6 +233,8 @@ class Run:
     semantic_map_path: str | None = None
     recording_path: str | None = None
     selected_map: Path | None = None
+    ros_environment: dict | None = field(default=None, repr=False)
+    ros_started: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     stop: asyncio.Event = field(default_factory=asyncio.Event)
 
     @property
@@ -211,7 +261,7 @@ class BagSessions:
     def start(self, mode, bag=None, *, selected_map=None):
         if self.task and not self.task.done():
             raise ValueError("请先结束当前操作。")
-        if mode in {"explore", "navigation"} and not self.motion_enabled:
+        if mode in {"explore", "navigation", "language_navigation"} and not self.motion_enabled:
             raise ValueError("板端运动权限已关闭。")
         if mode == "rebuild" and not bag.can_rebuild:
             raise ValueError("该 rosbag 缺少重建地图所需的话题。")
@@ -245,12 +295,13 @@ class BagSessions:
         work_dir = self.log.directory / "runs" / run.id
         map_file = MAP_DIR / run.id / f"sense_slam_{run.id}.db"
         exploring = run.mode == "explore"
-        navigating = run.mode == "navigation"
+        navigating = run.mode in {"navigation", "language_navigation"}
         recording = run.mode in {"record", "explore"}
         record_topics = (*RECORD_TOPICS, "/explore/path") if exploring else RECORD_TOPICS
         recording_dir = BAG_DIR / f"slam_{run.id}"
         rviz = slam = stream = explorer = None
         waiters = []
+        mirrors = []
         phase, message = "stopped", ""
 
         def watch(awaitable):
@@ -265,64 +316,82 @@ class BagSessions:
             self.log.write("bag.desktop", run_id=run.id, display=env.get("DISPLAY") or env["WAYLAND_DISPLAY"])
             env["SENSE_SLAM_RUN_ID"] = run.id
             work_dir.mkdir(mode=0o700, parents=True)
+            if run.stop.is_set():
+                return
+            self._update(run, "building")
+            env = await build_ros_environment("sense_explore" if exploring else "sense_slam",
+                                              env, work_dir / "build.log", run.stop)
+            if env is None or run.stop.is_set():
+                return
+            self._update(run, "starting")
             env["ROS_LOG_DIR"] = str(work_dir)
-            with (work_dir / "ros.log").open("ab") as output:
-                async def spawn(*args):
-                    return await asyncio.create_subprocess_exec(
-                        *args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                        stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-                    )
+            ros_log = work_dir / "ros.log"
+            ros_log.touch()
+            async def spawn(*args):
+                process = await asyncio.create_subprocess_exec(
+                    *args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                )
+                mirrors.append(asyncio.create_task(mirror_output(process.stdout, ros_log)))
+                return process
 
-                if navigating:
-                    env["SENSE_SLAM_LOG_DIR"] = str(work_dir)
-                    slam = await spawn(
-                        "ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
-                        "navigation:=true", "nav_rviz:=true", f"database_path:={run.selected_map}",
-                        f"chassis_cmd_vel_topic:={NAVIGATION_VELOCITY}",
-                        f"navigation_output_topic:={NAVIGATION_VELOCITY}",
-                    )
-                    if not run.stop.is_set():
-                        self._update(run, "running")
-                    stop = watch(run.stop.wait())
-                    exited = watch(slam.wait())
-                    done, _ = await asyncio.wait({stop, exited}, return_when=asyncio.FIRST_COMPLETED)
-                    if exited in done and exited.result() and not run.stop.is_set():
-                        raise RuntimeError("导航程序已退出，请查看板端运行日志。")
-                    return
+            if navigating:
+                env["SENSE_SLAM_LOG_DIR"] = str(work_dir)
+                extra = []
+                if run.mode == "language_navigation":
+                    config = work_dir / "navigation.rviz"
+                    make_language_rviz_config(config)
+                    extra.append(f"nav_rviz_config:={config}")
+                slam = await spawn(
+                    "ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
+                    "navigation:=true", "nav_rviz:=true", f"database_path:={run.selected_map}",
+                    f"chassis_cmd_vel_topic:={NAVIGATION_VELOCITY}",
+                    f"navigation_output_topic:={NAVIGATION_VELOCITY}",
+                    *extra,
+                )
+                run.ros_environment = env
+                run.ros_started.set()
+                if not run.stop.is_set():
+                    self._update(run, "running")
+                stop = watch(run.stop.wait())
+                exited = watch(slam.wait())
+                done, _ = await asyncio.wait({stop, exited}, return_when=asyncio.FIRST_COMPLETED)
+                if exited in done and exited.result() and not run.stop.is_set():
+                    raise RuntimeError("导航程序已退出，请查看板端运行日志。")
+                return
 
-                config = work_dir / "desktop.rviz"
-                make_rviz_config(config, run.mode, record_topics if recording else run.bag.topics)
-                rviz_clock = "use_sim_time:=false" if recording else "use_sim_time:=true"
-                rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", rviz_clock)
-                if run.stop.is_set():
-                    return
-                if recording:
-                    BAG_DIR.mkdir(parents=True, exist_ok=True)
-                    stream = await spawn("ros2", "bag", "record", "-o", str(recording_dir), *record_topics)
-                if run.mode != "playback" and not run.stop.is_set():
-                    if exploring:
-                        input_mode = f"chassis_cmd_vel_topic:={EXPLORATION_VELOCITY}"
-                    else:
-                        input_mode = "chassis_feedback_only:=true" if recording else "replay:=true"
-                    slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
-                                       input_mode, "semantic_map:=true", f"database_path:={map_file}")
-                if run.stop.is_set():
-                    return
+            config = work_dir / "desktop.rviz"
+            make_rviz_config(config, run.mode, record_topics if recording else run.bag.topics)
+            rviz_clock = "use_sim_time:=false" if recording else "use_sim_time:=true"
+            rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", rviz_clock)
+            if run.stop.is_set():
+                return
+            if recording:
+                BAG_DIR.mkdir(parents=True, exist_ok=True)
+                stream = await spawn("ros2", "bag", "record", "-o", str(recording_dir), *record_topics)
+            if run.mode != "playback" and not run.stop.is_set():
                 if exploring:
-                    from ament_index_python.packages import get_package_prefix
-
-                    executable = Path(get_package_prefix("sense_explore")) / "lib/sense_explore/explore"
-                    explorer = await spawn(
-                        str(executable), "--ros-args", "-p", "move:=true",
-                        "-p", "require_chassis_feedback:=true", "-p", "right_turn_positive:=false",
-                        "-p", "reverse_distance:=0.0", "-r", f"/cmd_vel:={EXPLORATION_VELOCITY}",
-                    )
-                if not recording:
-                    command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
-                               "--disable-keyboard-controls"]
-                    if slam:
-                        command.extend(("--topics", *REBUILD_TOPICS, "--remap", "/tf_static:=/sense/replay/tf_static"))
-                    stream = await spawn(*command)
+                    input_mode = f"chassis_cmd_vel_topic:={EXPLORATION_VELOCITY}"
+                else:
+                    input_mode = "chassis_feedback_only:=true" if recording else "replay:=true"
+                slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
+                                   input_mode, "semantic_map:=true", f"database_path:={map_file}")
+            if run.stop.is_set():
+                return
+            if exploring:
+                explorer = await spawn(
+                    "/bin/bash", "-ec",
+                    'prefix=$(ros2 pkg prefix sense_explore); exec "$prefix/lib/sense_explore/explore" "$@"',
+                    "sense-explore", "--ros-args", "-p", "move:=true",
+                    "-p", "require_chassis_feedback:=true", "-p", "right_turn_positive:=false",
+                    "-p", "reverse_distance:=0.0", "-r", f"/cmd_vel:={EXPLORATION_VELOCITY}",
+                )
+            if not recording:
+                command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
+                           "--disable-keyboard-controls"]
+                if slam:
+                    command.extend(("--topics", *REBUILD_TOPICS, "--remap", "/tf_static:=/sense/replay/tf_static"))
+                stream = await spawn(*command)
 
             stop = watch(run.stop.wait())
             desktop_exit = watch(rviz.wait())
@@ -376,6 +445,7 @@ class BagSessions:
             await stop_process(explorer)
             await stop_process(stream, timeout=6 if recording else 3)
             await asyncio.gather(stop_process(slam, timeout=12), stop_process(rviz))
+            await drain_mirrors(mirrors)
             if slam and not navigating and not run.map_path:
                 run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
             if recording and stream:

@@ -17,6 +17,9 @@ HTTP_ACTIONS = {
     ("POST", "/api/navigation/events"): "navigation_event",
     ("POST", "/api/navigation/start"): "start_navigation",
     ("POST", "/api/navigation/stop"): "stop_navigation",
+    ("POST", "/api/language-navigation/start"): "submit_language_command",
+    ("POST", "/api/language-navigation/choose"): "select_language_target",
+    ("POST", "/api/language-navigation/finish"): "finish_language_navigation",
 }
 
 
@@ -28,7 +31,9 @@ class OperationLog:
     def write(self, event, **fields):
         now = datetime.now(LOG_TIMEZONE)
         entry = {"timestamp": now.isoformat(timespec="milliseconds"), "event": event, **fields}
-        line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+        message = json.dumps(entry, ensure_ascii=False)
+        print(message, flush=True)
+        line = (message + "\n").encode("utf-8")
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             path = self.directory / f"{now.date()}.jsonl"

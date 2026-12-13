@@ -29,16 +29,26 @@
       </section>
       <section class="command-panel" aria-labelledby="command-title">
         <header><h2 id="command-title">命令对话</h2></header>
-        <p class="navigation-note">页面预览。命令可添加到对话，实际执行待接入。</p>
+        <p class="navigation-note">导航前请确认小车位于所选地图对应的现场。</p>
         <div id="conversation" class="conversation" role="log" aria-label="本页命令"></div>
         <form id="command-form">
           <label for="instruction">导航命令</label>
           <textarea id="instruction" rows="3" maxlength="1000" required placeholder="例如：找到行李箱并导航到附近"></textarea>
-          <div class="actions"><button id="send-command" type="submit" data-start disabled>发布命令</button></div>
+          <div class="actions">
+            <button id="send-command" type="submit" data-start disabled>发布命令</button>
+            <button id="finish-command" type="button" hidden>取消</button>
+          </div>
         </form>
+        <fieldset id="candidate-box" class="candidate-box" hidden>
+          <legend>匹配目标</legend>
+          <ul id="candidate-list" class="candidate-list"></ul>
+          <div class="actions"><button id="choose-target" type="button" data-start disabled>前往所选目标</button></div>
+        </fieldset>
+        <p id="command-status" class="command-status" role="status"></p>
+        <p id="selected-target" class="navigation-note" hidden></p>
         <dl class="results">
-          <div><dt>查询结果</dt><dd class="status">未执行</dd></div>
-          <div><dt>导航结果</dt><dd class="status">未执行</dd></div>
+          <div><dt>查询结果</dt><dd id="query-result" class="status">未执行</dd></div>
+          <div><dt>导航结果</dt><dd id="nav-result" class="status">未执行</dd></div>
         </dl>
       </section>
     </div>

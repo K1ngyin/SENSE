@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import router
 from .bag_sessions import BagSessions
+from .language_navigation import LanguageNavigation
 from .operation_log import OperationLog
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
@@ -32,10 +33,14 @@ def create_app():
     @asynccontextmanager
     async def lifespan(app):
         app.state.bag_sessions = BagSessions(operation_log)
+        app.state.language_navigation = LanguageNavigation(app.state.bag_sessions, operation_log)
         try:
             yield
         finally:
-            await app.state.bag_sessions.close()
+            try:
+                await app.state.language_navigation.close()
+            finally:
+                await app.state.bag_sessions.close()
 
     app = FastAPI(title="SENSE Rosbag", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)

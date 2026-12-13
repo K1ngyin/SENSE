@@ -208,3 +208,12 @@ textarea {
 .results div { display: flex; align-items: center; gap: 0.4rem; }
 .results dt { color: #495b62; font-size: 0.9rem; }
 .results dd { margin: 0; }
+
+.candidate-box { border: 1px solid #d8e3e2; border-radius: 0.6rem; margin: 1rem 0 0; padding: 0.75rem; min-width: 0; }
+.candidate-box legend { color: #364c51; padding: 0 0.3rem; font-size: 0.9rem; font-weight: 650; }
+.candidate-list { display: grid; gap: 0.45rem; list-style: none; margin: 0; padding: 0; max-height: 15rem; overflow: auto; }
+.candidate-option { display: flex; gap: 0.65rem; align-items: center; padding: 0.55rem; margin: 0; background: #f1f5f5; border-radius: 0.35rem; }
+.candidate-option input { align-self: center; margin: 0; accent-color: #086e64; }
+.candidate-option small { display: block; color: #52636a; margin-top: 0.16rem; }
+.command-status { margin: 0.85rem 0 0; color: #364c51; }
+.command-status:empty { display: none; }

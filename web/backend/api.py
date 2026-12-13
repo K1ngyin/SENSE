@@ -45,9 +45,22 @@ class NavigationSelection(StrictModel):
 
 class NavigationEvent(StrictModel):
     action: Literal["open_manual_navigation", "open_language_navigation", "select_manual_map",
-                    "select_language_map", "preview_navigation_command"]
+                    "select_language_map"]
     map_id: str | None = Field(default=None, max_length=512)
-    instruction: str | None = Field(default=None, max_length=1000)
+
+
+class LanguageCommand(NavigationSelection):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    instruction: str = Field(min_length=1, max_length=1000)
+
+
+class LanguageChoice(StrictModel):
+    task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    object_id: int = Field(ge=1)
+
+
+class LanguageFinish(StrictModel):
+    task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
 @router.get("/health")
@@ -131,6 +144,45 @@ async def start_navigation(body: NavigationSelection, request: Request):
         raise HTTPException(409, str(error)) from error
     request.state.operation["run_id"] = state["id"]
     return state
+
+
+@router.get("/api/language-navigation/state")
+async def language_state(request: Request):
+    return request.app.state.language_navigation.state()
+
+
+@router.post("/api/language-navigation/start", status_code=202)
+async def language_start(body: LanguageCommand, request: Request):
+    request.state.operation = body.model_dump()
+    entry = (await asyncio.to_thread(saved_maps)).get(body.map_id)
+    if entry is None:
+        raise HTTPException(404, "所选 SLAM 地图不存在。")
+    try:
+        state = request.app.state.language_navigation.submit(body.map_id, entry, body.instruction)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    request.state.operation["task_id"] = state["id"]
+    return state
+
+
+@router.post("/api/language-navigation/choose", status_code=202)
+async def language_choose(body: LanguageChoice, request: Request):
+    request.state.operation = body.model_dump()
+    try:
+        return request.app.state.language_navigation.choose(body.task_id, body.object_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
+
+
+@router.post("/api/language-navigation/finish", status_code=202)
+async def language_finish(body: LanguageFinish, request: Request):
+    request.state.operation = body.model_dump()
+    try:
+        return request.app.state.language_navigation.finish(body.task_id)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @router.post("/api/navigation/stop", status_code=202)

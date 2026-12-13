@@ -349,6 +349,7 @@ def generate_launch_description():
                 "nav_rviz", default_value="false",
                 description="Open the navigation RViz view on this machine",
             ),
+            DeclareLaunchArgument("nav_rviz_config", default_value=""),
             OpaqueFunction(function=_prepare_navigation, condition=navigation),
             SetParameter(name="use_sim_time", value=True, condition=IfCondition(replay)),
             robot_description,
@@ -378,6 +379,7 @@ def generate_launch_description():
                 {
                     "replay": replay,
                     "nav_rviz": LaunchConfiguration("nav_rviz"),
+                    "nav_rviz_config": LaunchConfiguration("nav_rviz_config"),
                     "navigation_output_topic": LaunchConfiguration("navigation_output_topic"),
                 },
                 condition=navigation,

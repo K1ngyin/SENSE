@@ -9,6 +9,7 @@ const panes = [...document.querySelectorAll("[data-mode]")].map(section => ({
 }));
 const error = document.getElementById("error");
 const labels = {
+  building: "构建 ROS 节点中",
   starting: "启动中", running: "运行中", saving: "保存地图中",
   stopping: "结束中", stopped: "已结束", complete: "已完成", failed: "运行失败",
 };

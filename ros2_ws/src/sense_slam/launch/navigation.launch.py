@@ -15,6 +15,7 @@ def _nodes(context):
     bt_share = Path(get_package_share_directory("nav2_bt_navigator"))
     params = str(share / "config/navigation.yaml")
     replay = IfCondition(LaunchConfiguration("replay")).evaluate(context)
+    rviz_config = LaunchConfiguration("nav_rviz_config").perform(context) or str(share / "rviz/navigation.rviz")
     clock = {"use_sim_time": replay}
     output_topic = "/navigation/replay_cmd_vel" if replay else LaunchConfiguration("navigation_output_topic")
     servers = [
@@ -64,7 +65,7 @@ def _nodes(context):
         ),
         Node(
             package="rviz2", executable="rviz2", parameters=[clock],
-            arguments=["-d", str(share / "rviz/navigation.rviz")],
+            arguments=["-d", rviz_config],
             condition=IfCondition(LaunchConfiguration("nav_rviz")),
             # Keep plugin callbacks loaded through rclcpp teardown on Humble/arm64.
             additional_env={"LD_PRELOAD": "libnav2_rviz_plugins.so"},
@@ -82,6 +83,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("replay", default_value="false"),
         DeclareLaunchArgument("nav_rviz", default_value="false"),
+        DeclareLaunchArgument("nav_rviz_config", default_value=""),
         DeclareLaunchArgument("navigation_output_topic", default_value="/cmd_vel"),
         OpaqueFunction(function=_nodes),
     ])
