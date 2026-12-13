@@ -46,6 +46,7 @@ class Explorer(Node):
     def __init__(self):
         super().__init__('sense_explore')
         self.move = self.declare_parameter('move', False).value
+        require_chassis_feedback = self.declare_parameter('require_chassis_feedback', False).value
         self.speed = self.declare_parameter('speed', 0.09).value
         self.sign = -1. if self.declare_parameter('right_turn_positive', True).value else 1.
         if not 0.0 < self.speed <= 0.10:
@@ -81,7 +82,7 @@ class Explorer(Node):
         self.stop_since = None
         self.last_motion = self.changed_at = self.reverse_until = -math.inf
         self.turn_failed = False
-        self.feedback = Feedback()
+        self.feedback = Feedback(require_diagnostics=require_chassis_feedback)
         if self.move:
             self.create_subscription(DiagnosticArray, '/diagnostics',
                                      lambda msg: self.feedback.diagnostics(msg, monotonic()), 10)

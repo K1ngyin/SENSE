@@ -224,6 +224,14 @@ def test_repeated_stalls_back_off_and_require_updated_map():
         assert not monitor.waiting(start + delay, 0., 0., samples)
 
 
+def test_required_chassis_diagnostics_block_motion(controller):
+    node, tick, _ = controller
+    node.feedback = Feedback(require_diagnostics=True)
+    node.guard.allowed.return_value = np.ones(5, bool)
+    assert tick(10.) == 0.
+    assert 'waiting for chassis feedback' in node.status
+
+
 def test_link_stall_reset_and_motor_disable(controller):
     from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
     node, tick, _ = controller

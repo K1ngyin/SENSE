@@ -42,7 +42,7 @@ trap 'exit 143' TERM
 
 systemctl --user start sense-agent.service
 printf '网页 Agent 控制台 http://%s:%s/\n' "${SENSE_AGENT_BIND:-100.84.21.48}" "${SENSE_AGENT_PORT:-8765}"
-printf '%s\n' '在网页选择手动建图与录制、rosbag 回放或重建地图。按 Ctrl+C 或关闭终端退出。'
+printf '%s\n' '在网页选择建图与录制、rosbag 回放或重建地图。按 Ctrl+C 或关闭终端退出。'
 exec 9>&-
 while systemctl --user is-active --quiet sense-agent.service; do
     sleep 2 8>&- &

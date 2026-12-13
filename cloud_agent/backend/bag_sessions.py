@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BAG_DIR = ROOT / "save" / "rosbag"
 MAP_DIR = ROOT / "save" / "maps"
 SLAM = ROOT / "ros2_ws" / "src" / "sense_slam"
+EXPLORE = ROOT / "ros2_ws" / "src" / "sense_explore"
+EXPLORATION_VELOCITY = "/sense/web_explore/cmd_vel"
 REBUILD_TOPICS = (
     "/camera/color/image_raw", "/camera/color/camera_info", "/camera/depth/image_raw",
     "/wheel/odom_raw", "/imu/data_raw", "/tf_static",
@@ -110,7 +112,8 @@ def desktop_environment():
 
 
 def make_rviz_config(path, mode, topics):
-    config = yaml.safe_load((SLAM / "rviz" / "sense_slam.rviz").read_text())
+    preset = EXPLORE / "rviz" / "sense_explore.rviz" if mode == "explore" else SLAM / "rviz" / "sense_slam.rviz"
+    config = yaml.safe_load(preset.read_text())
     manager = config["Visualization Manager"]
     frame = "map" if mode != "playback" or "/map" in topics else "odom"
     manager["Global Options"]["Fixed Frame"] = frame
@@ -192,6 +195,7 @@ class Run:
 class BagSessions:
     def __init__(self, operation_log):
         self.log = operation_log
+        self.explore_enabled = os.environ.get("SENSE_MOTION_ENABLED") == "1"
         self.run = None
         self.task = None
 
@@ -201,6 +205,8 @@ class BagSessions:
     def start(self, mode, bag):
         if self.task and not self.task.done():
             raise ValueError("请先结束当前操作。")
+        if mode == "explore" and not self.explore_enabled:
+            raise ValueError("板端运动权限已关闭，暂无法启动自主探索。")
         if mode == "rebuild" and not bag.can_rebuild:
             raise ValueError("该 rosbag 缺少重建地图所需的话题。")
         self.run = Run(mode, bag)
@@ -231,9 +237,11 @@ class BagSessions:
     async def _work(self, run):
         work_dir = self.log.directory / "runs" / run.id
         map_file = MAP_DIR / run.id / f"sense_slam_{run.id}.db"
-        recording = run.mode == "record"
+        exploring = run.mode == "explore"
+        recording = run.mode in {"record", "explore"}
+        record_topics = (*RECORD_TOPICS, "/explore/path") if exploring else RECORD_TOPICS
         recording_dir = BAG_DIR / f"slam_{run.id}"
-        rviz = slam = stream = None
+        rviz = slam = stream = explorer = None
         waiters = []
         phase, message = "stopped", ""
 
@@ -251,7 +259,7 @@ class BagSessions:
             work_dir.mkdir(mode=0o700, parents=True)
             env["ROS_LOG_DIR"] = str(work_dir)
             config = work_dir / "desktop.rviz"
-            make_rviz_config(config, run.mode, RECORD_TOPICS if recording else run.bag.topics)
+            make_rviz_config(config, run.mode, record_topics if recording else run.bag.topics)
             with (work_dir / "ros.log").open("ab") as output:
                 async def spawn(*args):
                     return await asyncio.create_subprocess_exec(
@@ -265,13 +273,25 @@ class BagSessions:
                     return
                 if recording:
                     BAG_DIR.mkdir(parents=True, exist_ok=True)
-                    stream = await spawn("ros2", "bag", "record", "-o", str(recording_dir), *RECORD_TOPICS)
+                    stream = await spawn("ros2", "bag", "record", "-o", str(recording_dir), *record_topics)
                 if run.mode != "playback" and not run.stop.is_set():
-                    input_mode = "chassis_feedback_only:=true" if recording else "replay:=true"
+                    if exploring:
+                        input_mode = f"chassis_cmd_vel_topic:={EXPLORATION_VELOCITY}"
+                    else:
+                        input_mode = "chassis_feedback_only:=true" if recording else "replay:=true"
                     slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
                                        input_mode, "semantic_map:=true", f"database_path:={map_file}")
                 if run.stop.is_set():
                     return
+                if exploring:
+                    from ament_index_python.packages import get_package_prefix
+
+                    executable = Path(get_package_prefix("sense_explore")) / "lib/sense_explore/explore"
+                    explorer = await spawn(
+                        str(executable), "--ros-args", "-p", "move:=true",
+                        "-p", "require_chassis_feedback:=true", "-p", "right_turn_positive:=false",
+                        "-p", "reverse_distance:=0.0", "-r", f"/cmd_vel:={EXPLORATION_VELOCITY}",
+                    )
                 if not recording:
                     command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
                                "--disable-keyboard-controls"]
@@ -286,6 +306,9 @@ class BagSessions:
             slam_exit = watch(slam.wait()) if slam else None
             if slam_exit:
                 started.add(slam_exit)
+            explorer_exit = watch(explorer.wait()) if explorer else None
+            if explorer_exit:
+                started.add(explorer_exit)
             if not run.stop.is_set():
                 self._update(run, "running")
             active, _ = await asyncio.wait(started, return_when=asyncio.FIRST_COMPLETED)
@@ -297,6 +320,8 @@ class BagSessions:
                 return
             if slam_exit in active:
                 raise RuntimeError("SLAM 提前退出，请查看板端运行日志。")
+            if explorer_exit in active:
+                raise RuntimeError("自主探索提前退出，已结束本次运行。请查看板端运行日志。")
             if recording:
                 raise RuntimeError("rosbag 录制提前退出，请查看板端运行日志。")
             if stream_exit.result():
@@ -323,9 +348,9 @@ class BagSessions:
             LOG.exception("ROS session %s failed", run.id)
             phase, message = "failed", "运行异常，请查看板端运行日志。"
         finally:
+            await stop_process(explorer)
             await stop_process(stream, timeout=6 if recording else 3)
-            await stop_process(slam, timeout=12)
-            await stop_process(rviz)
+            await asyncio.gather(stop_process(slam, timeout=12), stop_process(rviz))
             if slam and not run.map_path:
                 run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
             if recording and stream:

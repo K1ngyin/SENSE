@@ -22,6 +22,16 @@
         <p class="recording-path" hidden></p>
         <p class="map-path" hidden></p>
       </section>
+      <section data-mode="explore" aria-labelledby="explore-title">
+        <header><h2 id="explore-title">自主探索建图与录制</h2><span class="status" role="status">连接中</span></header>
+        <p class="mode-note">启动后小车会自主行驶，请在现场操作。</p>
+        <div class="actions">
+          <button type="button" data-start disabled>启动探索</button>
+          <button type="button" data-stop disabled>结束</button>
+        </div>
+        <p class="recording-path" hidden></p>
+        <p class="map-path" hidden></p>
+      </section>
       <section data-mode="playback" aria-labelledby="playback-title">
         <header><h2 id="playback-title">Rosbag 回放</h2><span class="status" role="status">连接中</span></header>
         <label for="playback-bag">Rosbag 数据</label>

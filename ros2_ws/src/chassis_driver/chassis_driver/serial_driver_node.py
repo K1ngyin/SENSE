@@ -321,6 +321,7 @@ class ChassisDriverNode(Node):
                     baudrate=self._baudrate,
                     timeout=self._serial_timeout_sec,
                     write_timeout=self._serial_write_timeout_sec,
+                    exclusive=True,
                 )
                 with self._state_lock:
                     self._connected = True

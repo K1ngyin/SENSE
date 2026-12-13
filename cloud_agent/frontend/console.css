@@ -28,7 +28,7 @@ h1 span { color: #087b70; }
 
 .operations {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.125rem;
 }
 
@@ -122,8 +122,6 @@ button:focus-visible, select:focus-visible { outline: 3px solid #188779; outline
 }
 
 @media (max-width: 53rem) {
-  .operations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-mode="record"] { grid-column: 1 / -1; }
   .mode-note { min-height: 0; }
 }
 

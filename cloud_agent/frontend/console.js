@@ -15,6 +15,7 @@ const labels = {
 
 let current = null;
 let loaded = false;
+let exploreEnabled = false;
 let connected = false;
 let pending = false;
 let polling = false;
@@ -50,11 +51,15 @@ function render() {
       pane.select.value = run.bag;
     }
     const ready = connected && loaded && !pending;
+    const motionLocked = pane.mode === "explore" && !exploreEnabled;
     if (pane.select) pane.select.disabled = !ready || active || pane.select.options.length <= 1;
-    pane.start.disabled = !ready || active || (pane.select !== null && !pane.select.value);
+    pane.start.disabled = !ready || active || motionLocked || (pane.select !== null && !pane.select.value);
     pane.stop.disabled = !ready || !run?.active || run.phase === "stopping";
-    const recording = pane.mode === "record" && run?.phase === "running";
-    const text = connected ? (recording ? "录制中" : labels[run?.phase] || "待启动") : "连接中";
+    let status = labels[run?.phase] || "待启动";
+    if (run?.phase === "running" && pane.mode === "record") status = "录制中";
+    if (run?.phase === "running" && pane.mode === "explore") status = "探索与录制中";
+    if (!run && motionLocked) status = "运动权限关闭";
+    const text = connected ? status : "连接中";
     if (pane.status.textContent !== text) pane.status.textContent = text;
     pane.status.dataset.active = String(Boolean(run?.active));
     pane.status.dataset.phase = run?.phase || "";
@@ -95,7 +100,9 @@ async function refresh() {
   polling = true;
   try {
     if (!loaded) {
-      showBags((await api("/api/bags")).bags);
+      const catalog = await api("/api/bags");
+      exploreEnabled = catalog.explore_enabled;
+      showBags(catalog.bags);
       loaded = true;
     }
     const run = await api("/api/bags/state");

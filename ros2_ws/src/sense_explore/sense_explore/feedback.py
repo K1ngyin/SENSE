@@ -3,7 +3,8 @@ import math
 
 
 class Feedback:
-    def __init__(self):
+    def __init__(self, *, require_diagnostics=False):
+        self.require_diagnostics = require_diagnostics
         self.received = None
         self.values = {}
         self.counts = None
@@ -38,7 +39,9 @@ class Feedback:
 
     def online(self, now):
         # Some replay sources only provide wheel/odometry topics.
-        return self.received is None or (self.ready and now - self.received <= 2.5)
+        if self.received is None:
+            return not self.require_diagnostics
+        return self.ready and now - self.received <= 2.5
 
     def stop(self, now, pose, *, stalled):
         self.after = now

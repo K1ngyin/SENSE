@@ -14,12 +14,12 @@ Mode = Literal["playback", "rebuild"]
 
 
 class StartBag(StrictModel):
-    mode: Mode | Literal["record"]
+    mode: Mode | Literal["record", "explore"]
     bag: str | None = Field(default=None, min_length=1, max_length=512)
 
     @model_validator(mode="after")
     def check_bag(self):
-        if (self.mode == "record") != (self.bag is None):
+        if (self.mode in {"record", "explore"}) != (self.bag is None):
             raise ValueError("回放和重建需要选择已有的 rosbag，录制会创建新数据。")
         return self
 
@@ -40,9 +40,10 @@ async def health():
 
 
 @router.get("/api/bags")
-async def bags():
+async def bags(request: Request):
     available = await asyncio.to_thread(available_bags)
-    return {"bags": [{"name": bag.name, "duration": bag.duration, "can_rebuild": bag.can_rebuild}
+    return {"explore_enabled": request.app.state.bag_sessions.explore_enabled,
+            "bags": [{"name": bag.name, "duration": bag.duration, "can_rebuild": bag.can_rebuild}
                      for bag in available.values()]}
 
 
