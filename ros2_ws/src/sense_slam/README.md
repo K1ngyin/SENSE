@@ -222,7 +222,17 @@ cd ~/project/SENSE/ros2_ws/src/sense_slam
 
 默认地图没有保存视觉词典。启动时若看到 `loadWordsQuery` 报错，随后出现 `Regenerated the dictionary with 36573 missing words`，表示 RTAB-Map 已从地图特征在内存中重建词典。原始数据库保持只读。请继续等待实时视觉匹配成功。
 
-### 8.4 接口和配置
+### 8.4 在语义地图上选点
+
+导航启动时会读取所选 `.db` 同目录下的 `semantic_map.json`。RViz 左侧的 **Semantic objects** 默认开启，橙色圆点表示建图时记录的物体坐标，旁边显示类别和编号。可以单独关闭 **Mapping poses** 隐藏蓝色建图箭头。无需另开语义建图或重新运行 YOLO。
+
+默认地图只保存了一个目标 `suitcase #3`（行李箱），地图平面坐标约为 `(1.01, -2.69) m`，识别置信度为 52.43%。类别和位置都需要现场核对。标注不会随物体移动自动更新。
+
+定位成功后，选择 **Nav2 Goal**，在物体旁的浅色可通行区域按下鼠标，朝物体方向拖动后松开。请给车体留出空间，避开橙色物体点、黑色障碍物和未知区域。需要时可开启 **Global costs** 查看障碍物周围的膨胀区域。
+
+语义图层使用 `/navigation/semantic_objects`（`visualization_msgs/MarkerArray`）在 `map` 坐标系显示，不改写占用栅格或代价地图。Nav2 仍使用栅格和实时深度数据规划。若 JSON 缺失、坐标系或数据库文件名不匹配，终端会提示原因，普通导航仍可用。`semantic_map.png` 供离线查看。
+
+### 8.5 接口和配置
 
 `sense_slam.launch.py` 默认仍用于建图。指定 `navigation:=true database_path:=/绝对路径/地图.db nav_rviz:=true` 自动切换到只读视觉定位并启动导航。无需另开 AMCL、map_server 或第二套底盘驱动。
 

@@ -24,6 +24,7 @@ setup(
             "navigation_guard = sense_slam.navigation_guard:main",
             "visual_odom_gate = sense_slam.visual_odom_gate:main",
             "replay_static_tf = sense_slam.replay_static_tf:main",
+            "saved_semantic_markers = semantic.saved_markers:main",
             "semantic_map = semantic.semantic_launcher:main",
             "semantic_map_export = semantic.semantic_launcher:export",
         ],

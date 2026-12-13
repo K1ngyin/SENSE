@@ -376,6 +376,13 @@ def generate_launch_description():
             OpaqueFunction(
                 function=_launch_rtabmap, args=[database_path, localization, loop_closure]
             ),
+            Node(
+                package="sense_slam",
+                executable="saved_semantic_markers",
+                condition=navigation,
+                output="screen",
+                parameters=[{"database_path": ParameterValue(database_path, value_type=str)}],
+            ),
             _include(
                 "sense_slam", "navigation.launch.py",
                 {"replay": replay, "nav_rviz": LaunchConfiguration("nav_rviz")},
