@@ -5,6 +5,7 @@ const panes = [...document.querySelectorAll("[data-mode]")].map(section => ({
   stop: section.querySelector("[data-stop]"),
   status: section.querySelector(".status"),
   map: section.querySelector(".map-path"),
+  recording: section.querySelector(".recording-path"),
 }));
 const error = document.getElementById("error");
 const labels = {
@@ -42,20 +43,25 @@ function render() {
   const active = Boolean(current?.active);
   for (const pane of panes) {
     const run = current?.mode === pane.mode ? current : null;
-    if (run?.active && pane.select.value !== run.bag) {
+    if (pane.select && run?.active && pane.select.value !== run.bag) {
       if (![...pane.select.options].some(option => option.value === run.bag)) {
         pane.select.add(new Option(run.bag, run.bag));
       }
       pane.select.value = run.bag;
     }
     const ready = connected && loaded && !pending;
-    pane.select.disabled = !ready || active || pane.select.options.length <= 1;
-    pane.start.disabled = !ready || active || !pane.select.value;
+    if (pane.select) pane.select.disabled = !ready || active || pane.select.options.length <= 1;
+    pane.start.disabled = !ready || active || (pane.select !== null && !pane.select.value);
     pane.stop.disabled = !ready || !run?.active || run.phase === "stopping";
-    const text = connected ? labels[run?.phase] || "待启动" : "连接中";
+    const recording = pane.mode === "record" && run?.phase === "running";
+    const text = connected ? (recording ? "录制中" : labels[run?.phase] || "待启动") : "连接中";
     if (pane.status.textContent !== text) pane.status.textContent = text;
     pane.status.dataset.active = String(Boolean(run?.active));
     pane.status.dataset.phase = run?.phase || "";
+    if (pane.recording) {
+      pane.recording.hidden = !run?.recording_path;
+      pane.recording.textContent = run?.recording_path ? "Rosbag " + run.recording_path : "";
+    }
     if (pane.map) {
       pane.map.hidden = !run?.map_path;
       if (run?.semantic_map_path) {
@@ -70,6 +76,8 @@ function render() {
 
 function showBags(bags) {
   for (const pane of panes) {
+    if (!pane.select) continue;
+    const selected = pane.select.value;
     const options = bags.filter(bag => pane.mode === "playback" || bag.can_rebuild);
     const prompt = options.length ? "选择 rosbag" : "没有可用的 rosbag";
     pane.select.replaceChildren(new Option(prompt, ""));
@@ -78,6 +86,7 @@ function showBags(bags) {
       const seconds = String(bag.duration % 60).padStart(2, "0");
       pane.select.add(new Option(bag.name + " · " + minutes + ":" + seconds, bag.name));
     }
+    if (options.some(bag => bag.name === selected)) pane.select.value = selected;
   }
 }
 
@@ -94,6 +103,7 @@ async function refresh() {
       if (!connected || (run?.phase === "failed" && current?.phase !== "failed")) {
         notice(run?.message);
       }
+      if (current?.active && !run?.active && run?.recording_path) loaded = false;
       current = run;
       connected = true;
     }
@@ -121,11 +131,15 @@ async function action(path, body) {
 }
 
 for (const pane of panes) {
-  pane.select.addEventListener("change", () => {
+  pane.select?.addEventListener("change", () => {
     render();
     void api("/api/bags/events", {action: "select_bag", mode: pane.mode, bag: pane.select.value}).catch(() => {});
   });
-  pane.start.addEventListener("click", () => action("/api/bags/start", {mode: pane.mode, bag: pane.select.value}));
+  pane.start.addEventListener("click", () => {
+    const body = {mode: pane.mode};
+    if (pane.select) body.bag = pane.select.value;
+    return action("/api/bags/start", body);
+  });
   pane.stop.addEventListener("click", () => action("/api/bags/stop", {run_id: current.id}));
 }
 

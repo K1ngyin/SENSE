@@ -2,6 +2,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import LaunchConfiguration
 import os
 import yaml
@@ -40,6 +41,10 @@ def generate_launch_description():
                 description="Velocity command topic for the chassis driver.",
             ),
             DeclareLaunchArgument("max_linear_x_m_s", default_value=str(limits["max_linear_x_m_s"])),
+            DeclareLaunchArgument(
+                "feedback_only", default_value="false", choices=["true", "false"],
+                description="Read STM32 feedback without subscribing to or transmitting motor commands.",
+            ),
             DeclareLaunchArgument("max_angular_z_rad_s", default_value=str(limits["max_angular_z_rad_s"])),
             Node(
                 package="chassis_driver",
@@ -53,6 +58,7 @@ def generate_launch_description():
                         "odom_topic": LaunchConfiguration("odom_topic"),
                         "odom_yaw_source": LaunchConfiguration("odom_yaw_source"),
                         "cmd_vel_topic": LaunchConfiguration("cmd_vel_topic"),
+                        "feedback_only": ParameterValue(LaunchConfiguration("feedback_only"), value_type=bool),
                         "max_linear_x_m_s": LaunchConfiguration("max_linear_x_m_s"),
                         "max_angular_z_rad_s": LaunchConfiguration("max_angular_z_rad_s"),
                     },

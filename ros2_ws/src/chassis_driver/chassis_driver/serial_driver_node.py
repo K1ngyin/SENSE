@@ -14,6 +14,7 @@ import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import BatteryState, Imu
@@ -68,9 +69,10 @@ class ChassisDriverNode(Node):
         self._diagnostics_pub = self.create_publisher(
             DiagnosticArray, self._diagnostics_topic, 10
         )
-        self._cmd_vel_sub = self.create_subscription(
-            Twist, self._cmd_vel_topic, self._cmd_vel_callback, 10
-        )
+        if not self._feedback_only:
+            self._cmd_vel_sub = self.create_subscription(
+                Twist, self._cmd_vel_topic, self._cmd_vel_callback, 10
+            )
 
         self._frame_queue: queue.Queue[ReceivedFrame] = queue.Queue(maxsize=1000)
         self._stop_event = threading.Event()
@@ -89,7 +91,7 @@ class ChassisDriverNode(Node):
         self._cmd_vx_m_s = 0.0
         self._cmd_wz_ros_rad_s = 0.0
         self._cmd_last_received_monotonic: Optional[float] = None
-        self._cmd_state = "waiting"
+        self._cmd_state = "feedback_only" if self._feedback_only else "waiting"
         self._cmd_tx_count = 0
         self._cmd_nonzero_tx_count = 0
         self._cmd_last_nonzero_frame = b""
@@ -112,7 +114,7 @@ class ChassisDriverNode(Node):
         self._imu_pose = PlanarPose()
         self._last_odom_monotonic: Optional[float] = None
 
-        self._command_log = CommandLog(self.get_logger())
+        self._command_log = None if self._feedback_only else CommandLog(self.get_logger())
         self._serial_thread = threading.Thread(
             target=self._serial_worker,
             name="chassis-serial-reader",
@@ -125,12 +127,14 @@ class ChassisDriverNode(Node):
             self._diagnostics_period_sec, self._publish_diagnostics
         )
 
+        command_mode = "feedback only" if self._feedback_only else f"subscribing to {self._cmd_vel_topic}"
         self.get_logger().info(
             f"Chassis driver started for {self._port} at {self._baudrate} baud; "
-            f"subscribing to {self._cmd_vel_topic}; odometry yaw source: {self._odom_yaw_source}"
+            f"{command_mode}; odometry yaw source: {self._odom_yaw_source}"
         )
 
     def _declare_parameters(self) -> None:
+        self.declare_parameter("feedback_only", False, ParameterDescriptor(read_only=True))
         defaults = {
             "port": "auto",
             "baudrate": 115200,
@@ -166,6 +170,7 @@ class ChassisDriverNode(Node):
 
     def _read_parameters(self) -> None:
         get = lambda name: self.get_parameter(name).value
+        self._feedback_only = get("feedback_only")
         self._port = str(get("port"))
         self._baudrate = int(get("baudrate"))
         self._serial_timeout_sec = float(get("serial_timeout_sec"))
@@ -341,7 +346,8 @@ class ChassisDriverNode(Node):
 
                         for frame in frames:
                             received_monotonic = time.monotonic()
-                            self._command_log.feedback = (time.monotonic_ns(), frame.vx_m_s, frame.wz_rad_s)
+                            if self._command_log is not None:
+                                self._command_log.feedback = (time.monotonic_ns(), frame.vx_m_s, frame.wz_rad_s)
                             with self._state_lock:
                                 self._valid_frame_count += 1
                                 self._last_frame_monotonic = received_monotonic
@@ -352,6 +358,8 @@ class ChassisDriverNode(Node):
                                 ReceivedFrame(frame, received_monotonic, ros_stamp)
                             )
 
+                    if self._command_log is None:
+                        continue
                     now = time.monotonic()
                     if now >= next_command_time or last_command_was_nonzero:
                         vx_m_s, wz_ros_rad_s, command_state = self._command_for_transmit(now)
@@ -395,12 +403,13 @@ class ChassisDriverNode(Node):
             finally:
                 if port is not None:
                     try:
-                        # Retry the stop on orderly shutdown while the serial port is still open.
-                        if self._stop_event.is_set():
-                            self._write_shutdown_stop(port)
-                        else:
-                            self._command_log.write(
-                                port, encode_command_frame(0.0, 0.0, 0.0), 'disconnect_stop')
+                        if self._command_log is not None:
+                            # Retry the stop on orderly shutdown while the port is still open.
+                            if self._stop_event.is_set():
+                                self._write_shutdown_stop(port)
+                            else:
+                                self._command_log.write(
+                                    port, encode_command_frame(0.0, 0.0, 0.0), 'disconnect_stop')
                     except (serial.SerialException, OSError) as error:
                         self.get_logger().warning(f"Could not write the stop frame before closing serial: {error}")
                     try:
@@ -751,7 +760,8 @@ class ChassisDriverNode(Node):
         self._stop_event.set()
         if self._serial_thread.is_alive():
             self._serial_thread.join(timeout=self._serial_timeout_sec + 4 * self._serial_write_timeout_sec + 1.0)
-        self._command_log.close()
+        if self._command_log is not None:
+            self._command_log.close()
         return super().destroy_node()
 
 

@@ -12,6 +12,16 @@
     <h1>SENSE <span>Rosbag</span></h1>
     <p id="error" role="alert" hidden></p>
     <div class="operations">
+      <section data-mode="record" aria-labelledby="record-title">
+        <header><h2 id="record-title">手动建图与录制</h2><span class="status" role="status">连接中</span></header>
+        <p class="mode-note">使用原有方式手动驾驶小车。</p>
+        <div class="actions">
+          <button type="button" data-start disabled>启动</button>
+          <button type="button" data-stop disabled>结束</button>
+        </div>
+        <p class="recording-path" hidden></p>
+        <p class="map-path" hidden></p>
+      </section>
       <section data-mode="playback" aria-labelledby="playback-title">
         <header><h2 id="playback-title">Rosbag 回放</h2><span class="status" role="status">连接中</span></header>
         <label for="playback-bag">Rosbag 数据</label>

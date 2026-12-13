@@ -1,13 +1,14 @@
 # SENSE Rosbag 控制台
 
-计算板运行网页和离线 ROS 2 工具。登录计算板桌面后，在同一 tailnet 打开 [控制台](http://100.84.21.48:8765/)。
+计算板运行网页和 ROS 2 工具。登录计算板桌面后，在同一 tailnet 打开 [控制台](http://100.84.21.48:8765/)。
 
+- **手动建图与录制**在板端打开 RViz、启动实时栅格与语义建图，并录制 RGB-D、底盘反馈、TF 和地图话题。操作者用原有方式驾驶小车。底盘驱动在此模式只读取反馈。点击「结束」保存地图和 `save/rosbag/slam_<运行时间>/`，新录制会出现在回放列表中。
 - **Rosbag 回放**读取 `save/rosbag/` 下带 `metadata.yaml` 的 ROS 2 数据目录，在板端桌面打开 RViz 并播放记录的话题。
 - **Rosbag 重建地图**只列出包含 RGB-D、轮速、IMU 和静态 TF 的数据。它用 RTAB-Map 重建栅格地图，并用板端 YOLOv8n RKNN 模型构建语义地图。RViz 显示识别画面与物体标记。数据库和 `semantic_map.json` 保存到 `save/maps/<运行时间>/`，有栅格数据时也保存语义叠加图 `semantic_map.png`。
-- 两项操作共用一套离线 ROS 会话。回放完成后可以继续在 RViz 查看结果，点击「结束」关闭本次会话。重建中提前结束时，已生成的地图也会保存。
+- 三项操作每次运行一项。回放完成后可以继续在 RViz 查看结果，点击「结束」关闭本次会话。重建中提前结束时，已生成的地图也会保存。
 - 操作记录在 `save/agent_logs/YYYY-MM-DD.jsonl`，ROS 和 RViz 的运行输出在 `save/agent_logs/runs/<运行时间>/ros.log`。
 
-网关使用独立的本地 DDS 域。地图重建采用 `sense_slam` 的 `replay:=true` 模式，详见 [sense_slam 用法](../../ros2_ws/src/sense_slam/README.md)。
+会话使用独立的本地 DDS 域。地图重建采用 `sense_slam` 的 `replay:=true` 模式，手动建图采用 `chassis_feedback_only:=true`。详见 [sense_slam 用法](../../ros2_ws/src/sense_slam/README.md)。
 
 ## 启动
 

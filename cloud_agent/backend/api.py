@@ -1,10 +1,10 @@
-"""HTTP routes for the board's offline rosbag console."""
+"""HTTP routes for the board's rosbag console."""
 
 import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .bag_sessions import available_bags
 from .contracts import StrictModel
@@ -14,8 +14,14 @@ Mode = Literal["playback", "rebuild"]
 
 
 class StartBag(StrictModel):
-    mode: Mode
-    bag: str = Field(min_length=1, max_length=512)
+    mode: Mode | Literal["record"]
+    bag: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def check_bag(self):
+        if (self.mode == "record") != (self.bag is None):
+            raise ValueError("回放和重建需要选择已有的 rosbag，录制会创建新数据。")
+        return self
 
 
 class StopBag(StrictModel):
@@ -52,13 +58,16 @@ async def console_event(body: ConsoleEvent, request: Request):
 
 @router.post("/api/bags/start", status_code=202)
 async def start(body: StartBag, request: Request):
-    request.state.operation = body.model_dump()
-    available = await asyncio.to_thread(available_bags)
-    if body.bag not in available:
-        request.state.operation["message"] = "rosbag 数据不存在或不可用。"
-        raise HTTPException(404, request.state.operation["message"])
+    request.state.operation = body.model_dump(exclude_none=True)
+    bag = None
+    if body.bag is not None:
+        available = await asyncio.to_thread(available_bags)
+        if body.bag not in available:
+            request.state.operation["message"] = "rosbag 数据不存在或不可用。"
+            raise HTTPException(404, request.state.operation["message"])
+        bag = available[body.bag]
     try:
-        state = request.app.state.bag_sessions.start(body.mode, available[body.bag])
+        state = request.app.state.bag_sessions.start(body.mode, bag)
     except ValueError as error:
         request.state.operation["message"] = str(error)
         raise HTTPException(409, str(error)) from error

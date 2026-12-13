@@ -1,4 +1,4 @@
-"""Supervise an offline ROS 2 bag session on the board's desktop."""
+"""Supervise ROS 2 recording, replay and mapping on the board's desktop."""
 
 import asyncio
 from contextlib import closing
@@ -23,6 +23,10 @@ SLAM = ROOT / "ros2_ws" / "src" / "sense_slam"
 REBUILD_TOPICS = (
     "/camera/color/image_raw", "/camera/color/camera_info", "/camera/depth/image_raw",
     "/wheel/odom_raw", "/imu/data_raw", "/tf_static",
+)
+RECORD_TOPICS = (
+    *REBUILD_TOPICS, "/camera/depth/camera_info", "/tf", "/odometry/filtered", "/wheel/odom",
+    "/map", "/robot_description", "/semantic_map/markers", "/semantic_map/objects",
 )
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 LOG = logging.getLogger(__name__)
@@ -108,11 +112,11 @@ def desktop_environment():
 def make_rviz_config(path, mode, topics):
     config = yaml.safe_load((SLAM / "rviz" / "sense_slam.rviz").read_text())
     manager = config["Visualization Manager"]
-    frame = "map" if mode == "rebuild" or "/map" in topics else "odom"
+    frame = "map" if mode != "playback" or "/map" in topics else "odom"
     manager["Global Options"]["Fixed Frame"] = frame
     manager["Views"]["Current"]["Target Frame"] = frame
     channels = set(topics)
-    if mode == "rebuild":
+    if mode != "playback":
         channels.update({"/map", "/odometry/filtered", "/robot_description",
                          "/semantic_map/markers", "/semantic_map/rgb_detections"})
     displays = []
@@ -164,24 +168,25 @@ async def stop_process(process, timeout=3):
         except ProcessLookupError:
             pass
         await process.wait()
-        LOG.warning("Forced shutdown of offline ROS process %s", process.pid)
+        LOG.warning("Forced shutdown of ROS session process %s", process.pid)
 
 
 @dataclass
 class Run:
     mode: str
-    bag: Bag
+    bag: Bag | None
     id: str = field(default_factory=lambda: datetime.now(LOG_TIMEZONE).strftime("%Y%m%d_%H%M%S_%f"))
     phase: str = "starting"
     message: str = ""
     map_path: str | None = None
     semantic_map_path: str | None = None
+    recording_path: str | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
 
     def public(self, active):
-        return {"id": self.id, "mode": self.mode, "bag": self.bag.name, "phase": self.phase,
+        return {"id": self.id, "mode": self.mode, "bag": self.bag.name if self.bag else None, "phase": self.phase,
                 "active": active, "message": self.message, "map_path": self.map_path,
-                "semantic_map_path": self.semantic_map_path}
+                "semantic_map_path": self.semantic_map_path, "recording_path": self.recording_path}
 
 
 class BagSessions:
@@ -219,14 +224,16 @@ class BagSessions:
 
     def _update(self, run, phase, message=""):
         run.phase, run.message = phase, message
-        self.log.write("bag.status", run_id=run.id, mode=run.mode, bag=run.bag.name,
+        self.log.write("bag.status", run_id=run.id, mode=run.mode, bag=run.bag.name if run.bag else None,
                        phase=phase, message=message, map_path=run.map_path,
-                       semantic_map_path=run.semantic_map_path)
+                       semantic_map_path=run.semantic_map_path, recording_path=run.recording_path)
 
     async def _work(self, run):
         work_dir = self.log.directory / "runs" / run.id
         map_file = MAP_DIR / run.id / f"sense_slam_{run.id}.db"
-        rviz = slam = player = None
+        recording = run.mode == "record"
+        recording_dir = BAG_DIR / f"slam_{run.id}"
+        rviz = slam = stream = None
         waiters = []
         phase, message = "stopped", ""
 
@@ -244,7 +251,7 @@ class BagSessions:
             work_dir.mkdir(mode=0o700, parents=True)
             env["ROS_LOG_DIR"] = str(work_dir)
             config = work_dir / "desktop.rviz"
-            make_rviz_config(config, run.mode, run.bag.topics)
+            make_rviz_config(config, run.mode, RECORD_TOPICS if recording else run.bag.topics)
             with (work_dir / "ros.log").open("ab") as output:
                 async def spawn(*args):
                     return await asyncio.create_subprocess_exec(
@@ -252,22 +259,30 @@ class BagSessions:
                         stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
                     )
 
-                rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", "use_sim_time:=true")
-                if run.mode == "rebuild" and not run.stop.is_set():
-                    slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
-                                       "replay:=true", "semantic_map:=true", f"database_path:={map_file}")
+                rviz_clock = "use_sim_time:=false" if recording else "use_sim_time:=true"
+                rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", rviz_clock)
                 if run.stop.is_set():
                     return
-                command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
-                           "--disable-keyboard-controls"]
-                if slam:
-                    command.extend(("--topics", *REBUILD_TOPICS, "--remap", "/tf_static:=/sense/replay/tf_static"))
-                player = await spawn(*command)
+                if recording:
+                    BAG_DIR.mkdir(parents=True, exist_ok=True)
+                    stream = await spawn("ros2", "bag", "record", "-o", str(recording_dir), *RECORD_TOPICS)
+                if run.mode != "playback" and not run.stop.is_set():
+                    input_mode = "chassis_feedback_only:=true" if recording else "replay:=true"
+                    slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
+                                       input_mode, "semantic_map:=true", f"database_path:={map_file}")
+                if run.stop.is_set():
+                    return
+                if not recording:
+                    command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
+                               "--disable-keyboard-controls"]
+                    if slam:
+                        command.extend(("--topics", *REBUILD_TOPICS, "--remap", "/tf_static:=/sense/replay/tf_static"))
+                    stream = await spawn(*command)
 
             stop = watch(run.stop.wait())
             desktop_exit = watch(rviz.wait())
-            player_exit = watch(player.wait())
-            started = {stop, desktop_exit, player_exit}
+            stream_exit = watch(stream.wait())
+            started = {stop, desktop_exit, stream_exit}
             slam_exit = watch(slam.wait()) if slam else None
             if slam_exit:
                 started.add(slam_exit)
@@ -282,7 +297,9 @@ class BagSessions:
                 return
             if slam_exit in active:
                 raise RuntimeError("SLAM 提前退出，请查看板端运行日志。")
-            if player_exit.result():
+            if recording:
+                raise RuntimeError("rosbag 录制提前退出，请查看板端运行日志。")
+            if stream_exit.result():
                 raise RuntimeError("rosbag 回放失败，请查看板端运行日志。")
             if slam:
                 self._update(run, "saving")
@@ -300,17 +317,29 @@ class BagSessions:
         except RuntimeError as error:
             phase, message = "failed", str(error)
         except (OSError, subprocess.SubprocessError):
-            LOG.exception("Unable to start offline ROS processes for %s", run.id)
+            LOG.exception("Unable to start ROS processes for %s", run.id)
             phase, message = "failed", "无法启动板端程序，请查看运行日志和桌面会话。"
         except Exception:
-            LOG.exception("Offline ROS session %s failed", run.id)
+            LOG.exception("ROS session %s failed", run.id)
             phase, message = "failed", "运行异常，请查看板端运行日志。"
         finally:
-            await stop_process(player)
+            await stop_process(stream, timeout=6 if recording else 3)
             await stop_process(slam, timeout=12)
             await stop_process(rviz)
             if slam and not run.map_path:
                 run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
+            if recording and stream:
+                catalog = await asyncio.to_thread(available_bags)
+                recorded_bag = catalog.get(recording_dir.name)
+                if recorded_bag:
+                    run.recording_path = recording_dir.relative_to(ROOT).as_posix()
+                if phase == "stopped":
+                    if not recorded_bag:
+                        phase, message = "failed", "未录到可回放的 rosbag，请查看板端运行日志。"
+                    elif not recorded_bag.can_rebuild:
+                        phase, message = "failed", "rosbag 已保存，但缺少重建地图所需的传感器数据。"
+                    elif not run.map_path or not run.semantic_map_path:
+                        phase, message = "failed", "rosbag 已保存，栅格或语义地图生成不完整。"
             for waiter in waiters:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)

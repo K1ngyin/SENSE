@@ -11,7 +11,7 @@
 body { margin: 0; }
 
 main {
-  width: min(58rem, calc(100% - 3rem));
+  width: min(65rem, calc(100% - 3rem));
   margin: 0 auto;
   padding: clamp(3rem, 10vh, 8rem) 0 4rem;
 }
@@ -28,7 +28,7 @@ h1 span { color: #087b70; }
 
 .operations {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.125rem;
 }
 
@@ -71,6 +71,13 @@ label {
   font-weight: 650;
 }
 
+.mode-note {
+  margin: 0;
+  min-height: 4.45rem;
+  color: #495b62;
+  font-size: 0.9rem;
+}
+
 select, button { font: inherit; min-height: 2.75rem; border-radius: 0.5rem; }
 
 select {
@@ -107,14 +114,20 @@ button:focus-visible, select:focus-visible { outline: 3px solid #188779; outline
   margin: 0 0 1rem;
 }
 
-.map-path {
+.map-path, .recording-path {
   margin: 1rem 0 0;
   color: #426062;
   font-size: 0.85rem;
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 44rem) {
+@media (max-width: 53rem) {
+  .operations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-mode="record"] { grid-column: 1 / -1; }
+  .mode-note { min-height: 0; }
+}
+
+@media (max-width: 36rem) {
   main { width: calc(100% - 2rem); }
   .operations { grid-template-columns: 1fr; }
 }

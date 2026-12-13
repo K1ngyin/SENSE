@@ -267,6 +267,7 @@ def generate_launch_description():
             "odom_topic": "/wheel/odom",
             "odom_yaw_source": odom_yaw_source,
             "cmd_vel_topic": LaunchConfiguration("chassis_cmd_vel_topic"),
+            "feedback_only": LaunchConfiguration("chassis_feedback_only"),
         },
         condition=live_only,
     )
@@ -327,6 +328,7 @@ def generate_launch_description():
                 description="Enable visual loop closure and pose-graph optimization during mapping",
             ),
             DeclareLaunchArgument("chassis_cmd_vel_topic", default_value="/cmd_vel"),
+            DeclareLaunchArgument("chassis_feedback_only", default_value="false", choices=["true", "false"]),
             DeclareLaunchArgument("navigation_output_topic", default_value="/cmd_vel"),
             DeclareLaunchArgument("camera_x", default_value="0.0"),
             DeclareLaunchArgument("camera_y", default_value="0.0"),
