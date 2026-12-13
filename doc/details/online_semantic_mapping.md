@@ -38,12 +38,12 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz"
 
 同一帧按类别做一对一空间匹配，默认距离门限 **0.20 m**，检测分数门限 **0.40**。找不到匹配时，从 1 开始为候选分配新的物体 ID。默认累计 **3 次**有效观测后写入地图并显示，人员等动态类别跳过入图。物体 ID 在该次运行内使用，`keyframe_ids` 是 RTAB-Map 的关联关键帧编号。
 
-默认每次启动生成一个运行目录 `maps/<运行时间>/`。其中 `.db` 保存 RTAB-Map 建图结果，`semantic_map.json` 在运行期间持续更新，记录对象类别、位置、置信度、观测次数与关键帧编号。正常退出时用最近收到的 `/map` 栅格生成 `semantic_map.png`。绿点为小车起点，蓝线为优化后的机器人轨迹，橙点为语义物体。
+默认每次启动生成一个运行目录 `save/maps/<运行时间>/`。其中 `.db` 保存 RTAB-Map 建图结果，`semantic_map.json` 在运行期间持续更新，记录对象类别、位置、置信度、观测次数与关键帧编号。正常退出时用最近收到的 `/map` 栅格生成 `semantic_map.png`。绿点为小车起点，蓝线为优化后的机器人轨迹，橙点为语义物体。
 
 已有运行的数据库保存了优化栅格和位姿时，可以从同一份数据库补生成 PNG。以下命令只读取该次建图保存的数据库和语义 JSON。 [导图代码](../../ros2_ws/src/sense_slam/semantic/semantic_overlay.py)
 
 ```bash
-ros2 run sense_slam semantic_map_export /home/ucas/project/SENSE/maps/20261207_210408_985133
+ros2 run sense_slam semantic_map_export /home/ucas/project/SENSE/save/maps/20261207_210408_985133
 ```
 
 ## RViz 刷新与板端验证

@@ -83,7 +83,7 @@ ros2 launch sense_slam sense_slam.launch.py semantic_map:=true
 source /opt/ros/humble/setup.bash
 source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
 
-bag_root=/home/ucas/project/SENSE/rosbag
+bag_root=/home/ucas/project/SENSE/save/rosbag
 mkdir -p "$bag_root"
 df -h "$bag_root"
 bag_dir="$bag_root/slam_$(date +%Y%m%d_%H%M%S)"
@@ -121,7 +121,7 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
 source /opt/ros/humble/setup.bash
 source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
 
-bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+bag_dir=/home/ucas/project/SENSE/save/rosbag/slam_baseline_20261206_204504
 ros2 bag info "$bag_dir"
 ros2 bag play "$bag_dir" --clock --delay 3
 ```
@@ -153,7 +153,7 @@ rviz2 -d "$(ros2 pkg prefix sense_slam)/share/sense_slam/rviz/sense_slam.rviz" \
 source /opt/ros/humble/setup.bash
 source /home/ucas/project/SENSE/ros2_ws/install/setup.bash
 
-bag_dir=/home/ucas/project/SENSE/rosbag/slam_baseline_20261206_204504
+bag_dir=/home/ucas/project/SENSE/save/rosbag/slam_baseline_20261206_204504
 ros2 bag play "$bag_dir" --clock --delay 3 --topics \
   /camera/color/image_raw /camera/color/camera_info \
   /camera/depth/image_raw /camera/depth/camera_info \
@@ -171,7 +171,7 @@ ros2 bag play "$bag_dir" --clock --delay 3 --topics \
 
 ### 8.1 使用默认地图一键启动
 
-不带参数时，脚本只读加载 `/home/ucas/project/SENSE/maps/20261208_161914_982054` 目录中的 `sense_slam_20261208_161914_982054.db`。
+不带参数时，脚本只读加载 `/home/ucas/project/SENSE/save/maps/20261208_161914_982054` 目录中的 `sense_slam_20261208_161914_982054.db`。
 
 在香橙派终端或 SSH 会话中，从任意目录运行以下命令。
 
@@ -188,24 +188,24 @@ bash /home/ucas/project/SENSE/ros2_ws/src/sense_slam/start_navigation.sh
 建图时保留默认视觉回环，选择包含视觉特征和栅格数据的 RTAB-Map 数据库。可用以下命令列出已保存的地图。
 
 ```bash
-find ~/project/SENSE/maps -type f -name '*.db' | sort
+find ~/project/SENSE/save/maps -type f -name '*.db' | sort
 ```
 
 启动时可以传入只含一个 `.db` 文件的建图目录，或直接传入数据库文件。下面两种写法任选其一，请把示例路径换成当前场地的地图。
 
 ```bash
 cd ~/project/SENSE/ros2_ws/src/sense_slam
-./start_navigation.sh ~/project/SENSE/maps/20261213_130846_377077
+./start_navigation.sh ~/project/SENSE/save/maps/20261213_130846_377077
 ```
 
 ```bash
 cd ~/project/SENSE/ros2_ws/src/sense_slam
-./start_navigation.sh ~/project/SENSE/maps/20261213_130846_377077/sense_slam_20261213_130846_377077.db
+./start_navigation.sh ~/project/SENSE/save/maps/20261213_130846_377077/sense_slam_20261213_130846_377077.db
 ```
 
 指定路径只对本次启动生效，下次不带参数仍会加载默认地图。
 
-若要长期更换默认地图，请修改 [start_navigation.sh](start_navigation.sh) 开头的 `DEFAULT_MAP`。当前设置为 `DEFAULT_MAP="$ROOT/maps/20261208_161914_982054"`。
+若要长期更换默认地图，请修改 [start_navigation.sh](start_navigation.sh) 开头的 `DEFAULT_MAP`。当前设置为 `DEFAULT_MAP="$ROOT/save/maps/20261208_161914_982054"`。
 
 ### 8.3 确认定位并在 RViz 中选点
 

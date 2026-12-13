@@ -8,7 +8,7 @@
 |---|---|---|
 | `cloud_agent/intent.py`、`agent.py` | 模型只能选择受约束的 `select_task`；代码已实现查询、多个对象选择、目标生成和异步状态等工作流 | 当前不是 LangGraph；模型不能生成坐标或直接下发运动 |
 | `cloud_agent/transport.py` | 标准库 HTTP 服务、单机器人拉取 `/v1/poll` 和 `/v1/result`、令牌、截止时间、单次投递及超时执行未知 | 当前内存态、单待处理请求；不是 FastAPI，也不是持久化的 ROS 桥；不能宣称端到端恰好一次 |
-| `sense_slam/semantic/semantic_map_node.py` | YOLOv8n、RGB-D 投影、TF、跨帧关联、RTAB-Map 关键帧优化；`/semantic_map/objects` 发布 JSON | 示例 `maps/20261209_135553_251469/semantic_map.json` 包含 `id/category/map_xyz_m/confidence/observations/last_stamp_ns`，无物体尺寸、语义房间或稳定跨运行 ID；不能把点当作边界 |
+| `sense_slam/semantic/semantic_map_node.py` | YOLOv8n、RGB-D 投影、TF、跨帧关联、RTAB-Map 关键帧优化；`/semantic_map/objects` 发布 JSON | 示例 `save/maps/20261209_135553_251469/semantic_map.json` 包含 `id/category/map_xyz_m/confidence/observations/last_stamp_ns`，无物体尺寸、语义房间或稳定跨运行 ID；不能把点当作边界 |
 | `chassis_driver/autonomous_explore.py` | 基于深度图的局部避障、访问栅格、后向扫描检查、速度命令和停止逻辑 | 访问网格不是占据地图；不是 Frontier、全局导航或通用 Action。不能将其包装后声称可到达任意语义目标 |
 | SLAM 和底盘 | `/map`、`map→odom→base_link`、深度、`/scan`、`/odom`；底盘 `/cmd_vel` 超时默认 0.5 s，速度上限配置 0.2 m/s、0.5 rad/s | 定位有效性、独立安全监督、命令仲裁、真实可达性和闭环目标执行均需实现并验证 |
 

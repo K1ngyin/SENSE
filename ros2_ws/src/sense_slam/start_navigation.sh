@@ -5,7 +5,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 WS_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 ROOT=$(dirname "$WS_DIR")
 
-DEFAULT_MAP="$ROOT/maps/20261208_161914_982054"
+DEFAULT_MAP="$ROOT/save/maps/20261208_161914_982054"
 usage() {
     cat <<EOF
 用法

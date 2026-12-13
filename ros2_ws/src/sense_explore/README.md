@@ -89,23 +89,23 @@ rviz2 -d "$(ros2 pkg prefix sense_explore)/share/sense_explore/rviz/sense_explor
 3. 在终端 1 查看最近一次默认建图目录。
 
 ```bash
-ls -dt ~/project/SENSE/maps/20*/ | head -n 1
+ls -dt ~/project/SENSE/save/maps/20*/ | head -n 1
 ```
 
-默认数据库为 `~/project/SENSE/maps/<时间戳>/sense_slam_<时间戳>.db`。开启语义建图时，语义地图文件也保存在该次建图目录。
+默认数据库为 `~/project/SENSE/save/maps/<时间戳>/sense_slam_<时间戳>.db`。开启语义建图时，语义地图文件也保存在该次建图目录。
 
 ### 每次运行的运动日志
 
-启动探索节点时自动创建独立的 CSV 文件，终端 2 会打印 `Motion log:` 和完整路径。默认目录为 `~/project/SENSE/sense_explore/`。设置了 `SENSE_PROJECT_ROOT` 时，目录改为该项目根目录下的 `sense_explore/`。
+启动探索节点时自动创建独立的 CSV 文件，终端 2 会打印 `Motion log:` 和完整路径。默认目录为 `~/project/SENSE/save/sense_explore/`。设置了 `SENSE_PROJECT_ROOT` 时，目录改为该项目根目录下的 `save/sense_explore/`。
 
 - 实车模式使用 `sense_explore_drive_<时间戳>_<进程号>.csv`，记录节点发布的速度指令，正常退出时最后一行是 `shutdown` 和零速度。
-- 底盘驱动每次启动还会在项目根目录的 `stm32_commands/` 下创建 `stm32_commands_<时间戳>_<进程号>.csv`，每次串口写入尝试单独记录一行。驱动和探索节点的启动时间及进程号不同，按 `timestamp` 对齐。详见 [底盘驱动日志](../chassis_driver/README.md#控制帧日志)。
+- 底盘驱动每次启动还会在项目根目录的 `save/stm32_commands/` 下创建 `stm32_commands_<时间戳>_<进程号>.csv`，每次串口写入尝试单独记录一行。驱动和探索节点的启动时间及进程号不同，按 `timestamp` 对齐。详见 [底盘驱动日志](../chassis_driver/README.md#控制帧日志)。
 - 预览模式使用 `sense_explore_preview_<时间戳>_<进程号>.csv`，速度指令列留空。
 
 在香橙派另一个终端查看最近一次实车日志。按 `Ctrl+C` 只退出查看。
 
 ```bash
-cd "${SENSE_PROJECT_ROOT:-$HOME/project/SENSE}/sense_explore" &&
+cd "${SENSE_PROJECT_ROOT:-$HOME/project/SENSE}/save/sense_explore" &&
 latest=$(ls -t sense_explore_drive_*.csv | head -n 1) &&
 test -n "$latest" && head -n 1 "$latest" && tail -n 10 -f "$latest"
 ```

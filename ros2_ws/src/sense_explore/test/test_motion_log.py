@@ -22,7 +22,7 @@ def test_motion_log(monkeypatch, tmp_path):
     log.record('stopped: sensor, timeout', Twist(), {}, None, None, 124)
     log.record('shutdown', Twist(), {}, None, None, 125)
     log.close()
-    assert log.path.parent == tmp_path / 'sense_explore'
+    assert log.path.parent == tmp_path / 'save' / 'sense_explore'
     with log.path.open(newline='') as stream:
         moving, stopped, shutdown = csv.DictReader(stream)
     assert moving['command_frame_sent_count'] == '417'
@@ -45,7 +45,7 @@ def test_preview_files_are_separate(monkeypatch, tmp_path):
         log = MotionLog(False, Mock())
         log.record('preview', None, {}, None, None, 0)
         log.close()
-    files = list((tmp_path / 'sense_explore').glob('sense_explore_preview_*.csv'))
+    files = list((tmp_path / 'save' / 'sense_explore').glob('sense_explore_preview_*.csv'))
     assert len(files) == 2
     for path in files:
         with path.open(newline='') as stream:
@@ -56,7 +56,8 @@ def test_preview_files_are_separate(monkeypatch, tmp_path):
 
 def test_unwritable_directory(monkeypatch, tmp_path):
     monkeypatch.setenv('SENSE_PROJECT_ROOT', str(tmp_path))
-    (tmp_path / 'sense_explore').touch()
+    (tmp_path / 'save').mkdir()
+    (tmp_path / 'save' / 'sense_explore').touch()
     logger = Mock()
     log = MotionLog(True, logger)
     log.record('waiting', Twist(), {}, None, None, 0)

@@ -35,12 +35,10 @@ camera/openni_depth_capture
 # RTAB-Map database and SQLite sidecar files
 /sense_slam.db
 /sense_slam.db-*
-/maps/
 
-# Runtime motion and STM32 command logs
-/sense_explore/
-/stm32_commands/
+# Runtime maps, recordings and telemetry
+/save/
 
 .vscode/
 camera/install_astra_openni_wsl.sh
-rosbag/
+/

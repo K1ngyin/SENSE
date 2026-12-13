@@ -199,7 +199,7 @@ def _launch_rtabmap(context, database_path, localization, loop_closure):
 def generate_launch_description():
     slam_share = get_package_share_directory("sense_slam")
     project_root = _find_project_root(slam_share)
-    maps_dir = project_root / "maps"
+    maps_dir = project_root / "save" / "maps"
     maps_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir = maps_dir / timestamp
@@ -311,7 +311,7 @@ def generate_launch_description():
                 default_value=str(default_database_path),
                 description=(
                     "RTAB-Map database path; defaults to a timestamped database "
-                    "under the project maps directory"
+                    "under the project save/maps directory"
                 ),
             ),
             DeclareLaunchArgument(

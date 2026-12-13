@@ -790,7 +790,7 @@ class AutonomousExplore(Node):
 
     def _open_motion_log(self):
         root = Path(os.environ.get("SENSE_PROJECT_ROOT") or Path.home() / "project" / "SENSE")
-        directory = root.expanduser() / "maps" / "autonomous_explore"
+        directory = root.expanduser() / "save" / "maps" / "autonomous_explore"
         timestamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S_%f")
         path = directory / f"autonomous_explore_{self.motion_mode}_{timestamp}_{os.getpid()}.csv"
         try:

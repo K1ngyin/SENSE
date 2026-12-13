@@ -20,7 +20,7 @@
 | `./start_all.sh start --mapping` | 新建地图，启动实时语义建图 |
 | `./start_all.sh start --navigation /绝对路径/地图.db` | 指定地图，启动视觉定位和 Nav2 |
 
-在 `~/.config/sense-agent/navigation-map` 写入一行地图数据库的绝对路径即可设置默认地图。没有该配置时默认实时建图。切换模式前先执行 stop。已有的独立 SLAM、导航、遥控或探索程序应先退出，避免硬件和控制冲突。
+在 `~/.config/sense-agent/navigation-map` 写入一行 `save/maps/` 下地图数据库的绝对路径即可设置默认地图。没有该配置时默认实时建图。切换模式前先执行 stop。已有的独立 SLAM、导航、遥控或探索程序应先退出，避免硬件和控制冲突。
 
 一键启动时，导航保护节点和探索 Action 分别输出到 `/sense/control/nav_input`、`/sense/control/explore_input`，底盘驱动只订阅本地安全仲裁输出 `/sense/safety/cmd_vel`。本地安全仲裁和运动许可接入后，仍需通过网关里的运动开关和网页确认才能下发 Agent 动作。启动脚本不修改运动开关。Nav2 只有在相机匹配地图并达到原有导航保护条件后才会激活。
 
@@ -61,7 +61,7 @@ journalctl --user -u sense-agent.service -n 30
 | `DEEPSEEK_API_KEY` | 板端密钥 |
 | `SENSE_DEEPSEEK_MODEL` | 默认 `deepseek-flash` |
 | `SENSE_AGENT_BIND`、`SENSE_AGENT_PORT` | 默认 127.0.0.1 和 8765 |
-| `SENSE_SAVED_MAP` | 可选 `semantic_map.json` 路径，作为只读存档 |
+| `SENSE_SAVED_MAP` | 可选 `save/maps/` 下的 `semantic_map.json` 路径，作为只读存档 |
 | `SENSE_WAYPOINTS` | 默认为 `~/.config/sense-agent/waypoints.json` |
 | `ROS_DOMAIN_ID` | 与板端运行的 SLAM、安全控制及 Nav2 一致 |
 | `SENSE_MOTION_ENABLED` | 默认为关闭，现场联调时配置为 `1` |
