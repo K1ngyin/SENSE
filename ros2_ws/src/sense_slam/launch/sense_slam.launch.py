@@ -1,4 +1,5 @@
 import os
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -6,14 +7,16 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    GroupAction,
     IncludeLaunchDescription,
     OpaqueFunction,
     SetEnvironmentVariable,
+    SetLaunchConfiguration,
 )
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node, SetParameter
+from launch_ros.actions import Node, SetParameter, SetRemap
 from launch_ros.parameter_descriptions import ParameterValue
 
 
@@ -84,6 +87,32 @@ def _launch_odometry(context, ekf_config, visual_config, visual_odometry):
     return nodes
 
 
+def _prepare_navigation(context):
+    # Validate before opening any hardware, so a typo cannot create an empty map.
+    path = Path(LaunchConfiguration("database_path").perform(context)).expanduser().resolve()
+    if not path.is_file():
+        raise RuntimeError(f"Navigation requires database_path:=/path/to/map.db (missing {path})")
+    try:
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            if not db.execute("SELECT 1 FROM Feature LIMIT 1").fetchone():
+                raise RuntimeError("Map has no visual features. Remap with loop_closure:=true.")
+            if not db.execute(
+                "SELECT 1 FROM Data WHERE cell_size > 0 AND "
+                "(ground_cells IS NOT NULL OR obstacle_cells IS NOT NULL "
+                "OR empty_cells IS NOT NULL) LIMIT 1"
+            ).fetchone():
+                raise RuntimeError("Navigation requires a map with occupancy grid data.")
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"Cannot read RTAB-Map database {path}: {exc}") from exc
+    return [
+        SetLaunchConfiguration("database_path", str(path)),
+        SetLaunchConfiguration("localization", "true"),
+    ]
+
+
 def _launch_rtabmap(context, database_path, localization, loop_closure):
     localizing = IfCondition(localization).evaluate(context)
     closing_loops = IfCondition(loop_closure).evaluate(context)
@@ -113,6 +142,18 @@ def _launch_rtabmap(context, database_path, localization, loop_closure):
         "Grid/RangeMax": "4.0",
         "Rtabmap/DetectionRate": "1.0",
     }
+    if IfCondition(LaunchConfiguration("navigation")).evaluate(context):
+        parameters.update({
+            "Mem/LocalizationReadOnly": "true",
+            # Mapping disables this in the saved database. During localization,
+            # also compare nearby keyframes around an RViz initial pose.
+            "RGBD/ProximityBySpace": "true",
+            "Reg/Force3DoF": "true",
+            "RGBD/LinearUpdate": "0.0",
+            "RGBD/AngularUpdate": "0.0",
+            "pub_loc_pose_only_when_localizing": True,
+            "latch": True,
+        })
     if not localizing:
         parameters.update({
             "Kp/MaxFeatures": "500" if closing_loops else "-1",
@@ -174,6 +215,7 @@ def generate_launch_description():
     semantic_rate = LaunchConfiguration("semantic_inference_hz")
     replay = LaunchConfiguration("replay")
     live_only = UnlessCondition(replay)
+    navigation = IfCondition(LaunchConfiguration("navigation"))
 
     camera_params = LaunchConfiguration("camera_params_file")
     chassis_port = LaunchConfiguration("port")
@@ -200,8 +242,13 @@ def generate_launch_description():
             "camera_yaw": camera_yaw,
             "use_rviz": "false",
         },
-        condition=live_only,
     )
+    # RViz needs the robot model in replay, but only the bag owns the sensor TF.
+    robot_description = GroupAction(actions=[
+        SetRemap(src="/tf_static", dst="/sense/replay/model_tf_static",
+                 condition=IfCondition(replay)),
+        robot_description,
+    ])
     camera_driver = _include(
         "astra_camera_driver",
         "astra_camera.launch.py",
@@ -304,6 +351,15 @@ def generate_launch_description():
                 default_value="8.0",
                 description="Maximum semantic inference rate in Hz",
             ),
+            DeclareLaunchArgument(
+                "navigation", default_value="false",
+                description="Localize in database_path and enable RViz goals with Nav2",
+            ),
+            DeclareLaunchArgument(
+                "nav_rviz", default_value="false",
+                description="Open the navigation RViz view on this machine",
+            ),
+            OpaqueFunction(function=_prepare_navigation, condition=navigation),
             SetParameter(name="use_sim_time", value=True, condition=IfCondition(replay)),
             robot_description,
             camera_driver,
@@ -319,6 +375,11 @@ def generate_launch_description():
             ),
             OpaqueFunction(
                 function=_launch_rtabmap, args=[database_path, localization, loop_closure]
+            ),
+            _include(
+                "sense_slam", "navigation.launch.py",
+                {"replay": replay, "nav_rviz": LaunchConfiguration("nav_rviz")},
+                condition=navigation,
             ),
             Node(
                 package="sense_slam",

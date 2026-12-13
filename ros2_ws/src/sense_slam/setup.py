@@ -14,12 +14,14 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         (os.path.join("share", package_name), ["package.xml"]),
         (os.path.join("share", package_name, "launch"), glob("launch/*.launch.py")),
-        (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
+        (os.path.join("share", package_name, "config"), glob("config/*.yaml") + glob("config/*.xml")),
         (os.path.join("share", package_name, "rviz"), glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
+    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
+            "navigation_guard = sense_slam.navigation_guard:main",
             "visual_odom_gate = sense_slam.visual_odom_gate:main",
             "replay_static_tf = sense_slam.replay_static_tf:main",
             "semantic_map = semantic.semantic_launcher:main",
