@@ -201,7 +201,7 @@ def generate_launch_description():
     project_root = _find_project_root(slam_share)
     maps_dir = project_root / "save" / "maps"
     maps_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    timestamp = os.environ.get("SENSE_SLAM_RUN_ID") or datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir = maps_dir / timestamp
     logs_dir = run_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)

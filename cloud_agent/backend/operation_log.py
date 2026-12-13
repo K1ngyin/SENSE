@@ -11,14 +11,9 @@ LOG_TIMEZONE = timezone(timedelta(hours=8))
 LOG = logging.getLogger(__name__)
 
 HTTP_ACTIONS = {
-    ("POST", "/api/console/events"): "console_event",
-    ("POST", "/api/ros/start"): "start_ros_stack",
-    ("POST", "/api/ros/stop"): "stop_ros_stack",
-    ("POST", "/api/tasks"): "submit_task",
-    ("POST", "/api/tasks/{task_id}/confirm"): "confirm_task",
-    ("POST", "/api/tasks/{task_id}/cancel"): "cancel_task",
-    ("POST", "/api/stop"): "cancel_all_tasks",
-    ("GET", "/api/map.png"): "refresh_map",
+    ("POST", "/api/bags/events"): "console_event",
+    ("POST", "/api/bags/start"): "start_bag",
+    ("POST", "/api/bags/stop"): "stop_bag",
 }
 
 
@@ -47,7 +42,7 @@ class OperationLog:
     def http(self, request, status_code, elapsed):
         route = getattr(request.scope.get("route"), "path", None)
         action = HTTP_ACTIONS.get((request.method, route))
-        if action is None or action == "refresh_map" and request.query_params.get("manual") != "1":
+        if action is None:
             return
 
         fields = {"action": action}

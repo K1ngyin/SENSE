@@ -3,63 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SENSE 机器人控制台</title>
+  <title>SENSE · Rosbag</title>
   <link rel="stylesheet" href="/console.css">
   <script defer src="/console.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><span class="mark" aria-hidden="true">S</span><span>SENSE <small>机器人控制台</small></span></div>
-    <span id="connection" class="connection">待连接</span>
-  </header>
   <main>
-    <p id="notice" role="status"></p>
-    <div id="console">
-      <div class="heading">
-        <h1>任务控制</h1>
-        <button id="stop" class="stop">取消全部任务</button>
-      </div>
-      <section class="panel stack-panel">
-        <div class="heading"><h2>机器人服务</h2><span id="stack-state" class="badge">未启动</span></div>
-        <p id="stack-description" class="task-message">请选择启动实时建图或已有地图导航。机器人栈由你在此页面手动启动。</p>
-        <div class="stack-controls">
-          <button id="mapping" class="primary">启动实时建图</button>
-          <label for="database">导航地图</label>
-          <select id="database"><option value="">加载地图列表…</option></select>
-          <button id="navigation">启动地图导航</button>
-          <button id="stop-stack" class="stop" disabled>停止机器人栈</button>
+    <h1>SENSE <span>Rosbag</span></h1>
+    <p id="error" role="alert" hidden></p>
+    <div class="operations">
+      <section data-mode="playback" aria-labelledby="playback-title">
+        <header><h2 id="playback-title">Rosbag 回放</h2><span class="status" role="status">连接中</span></header>
+        <label for="playback-bag">Rosbag 数据</label>
+        <select id="playback-bag" disabled><option value="">正在读取…</option></select>
+        <div class="actions">
+          <button type="button" data-start disabled>启动</button>
+          <button type="button" data-stop disabled>结束</button>
         </div>
       </section>
-      <dl id="robot-status" class="stats" aria-label="板端状态"></dl>
-      <div class="workspace">
-        <section class="panel command">
-          <h2>发送指令</h2>
-          <form id="task-form">
-            <label for="instruction">自然语言指令</label>
-            <textarea id="instruction" rows="3" maxlength="1000" placeholder="例如：地图上有哪些椅子？" required></textarea>
-            <div class="examples" aria-label="示例指令">
-              <button type="button">查看小车状态</button>
-              <button type="button">地图上有哪些椅子？</button>
-              <button type="button">探索当前地图</button>
-              <button type="button">前往第三排左侧过道</button>
-            </div>
-            <button class="primary" type="submit">提交指令</button>
-          </form>
-        </section>
-        <section class="panel map">
-          <div class="heading"><h2>实时占据地图</h2><button id="refresh-map" type="button">刷新</button></div>
-          <figure>
-            <img id="grid" alt="板端 ROS 2 实时占据地图" hidden>
-            <figcaption id="map-note">等待板端地图</figcaption>
-          </figure>
-        </section>
-        <section class="panel tasks">
-          <h2>任务记录</h2>
-          <div id="history"></div>
-        </section>
-      </div>
+      <section data-mode="rebuild" aria-labelledby="rebuild-title">
+        <header><h2 id="rebuild-title">Rosbag 重建地图</h2><span class="status" role="status">连接中</span></header>
+        <label for="rebuild-bag">Rosbag 数据</label>
+        <select id="rebuild-bag" disabled><option value="">正在读取…</option></select>
+        <div class="actions">
+          <button type="button" data-start disabled>启动</button>
+          <button type="button" data-stop disabled>结束</button>
+        </div>
+        <p class="map-path" hidden></p>
+      </section>
     </div>
   </main>
 </body>
 </html>
-

@@ -1,0 +1,296 @@
+"""Supervise an offline ROS 2 bag session on the board's desktop."""
+
+import asyncio
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import datetime
+import logging
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+
+import yaml
+
+from .operation_log import LOG_TIMEZONE
+
+ROOT = Path(__file__).resolve().parents[2]
+BAG_DIR = ROOT / "save" / "rosbag"
+MAP_DIR = ROOT / "save" / "maps"
+SLAM = ROOT / "ros2_ws" / "src" / "sense_slam"
+REBUILD_TOPICS = (
+    "/camera/color/image_raw", "/camera/color/camera_info", "/camera/depth/image_raw",
+    "/wheel/odom_raw", "/imu/data_raw", "/tf_static",
+)
+DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Bag:
+    name: str
+    path: Path
+    topics: frozenset
+    duration: int
+
+    @property
+    def can_rebuild(self):
+        return all(topic in self.topics for topic in REBUILD_TOPICS)
+
+
+def available_bags():
+    bags = {}
+    for metadata in sorted(BAG_DIR.rglob("metadata.yaml"), reverse=True):
+        directory = metadata.parent
+        if not metadata.resolve().is_relative_to(BAG_DIR.resolve()):
+            continue
+        try:
+            info = yaml.safe_load(metadata.read_text())["rosbag2_bagfile_information"]
+            files = info["relative_file_paths"]
+            if not files or not all(
+                (directory / name).resolve().is_relative_to(directory.resolve())
+                and (directory / name).is_file()
+                for name in files
+            ):
+                continue
+            topics = frozenset(item["topic_metadata"]["name"] for item in info["topics_with_message_count"]
+                               if item["message_count"] > 0)
+            duration = round(info["duration"]["nanoseconds"] / 1_000_000_000)
+        except (OSError, UnicodeError, yaml.YAMLError, KeyError, TypeError, ValueError):
+            LOG.warning("Cannot read bag metadata at %s", metadata)
+            continue
+        if topics:
+            name = directory.relative_to(BAG_DIR).as_posix()
+            bags[name] = Bag(name, directory, topics, duration)
+    return bags
+
+
+def display_has_monitor(env):
+    try:
+        result = subprocess.run(["xrandr", "--listmonitors"], env=env, capture_output=True,
+                                text=True, timeout=2, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(line.startswith("Monitors: ") and line != "Monitors: 0" for line in result.stdout.splitlines())
+
+
+def desktop_environment():
+    result = subprocess.run(["systemctl", "--user", "show-environment"],
+                            capture_output=True, text=True, check=True, timeout=4)
+    desktop = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    env = os.environ.copy()
+    for key in DISPLAY_KEYS:
+        env.pop(key, None)
+        if desktop.get(key):
+            env[key] = desktop[key]
+    env.pop("DEEPSEEK_API_KEY", None)
+    # Keep all replayed ROS topics local and separate from the live robot domain.
+    env.update(ROS_LOCALHOST_ONLY="1", ROS_DOMAIN_ID="72" if env.get("ROS_DOMAIN_ID") == "71" else "71",
+               SENSE_PROJECT_ROOT=str(ROOT))
+    if env.get("DISPLAY") and display_has_monitor(env):
+        return env
+
+    # A headless Xorg session can report no monitors even with a live VNC desktop.
+    fallback = dict(env, XAUTHORITY=str(Path.home() / ".Xauthority"))
+    fallback.pop("WAYLAND_DISPLAY", None)
+    for socket in sorted(Path("/tmp/.X11-unix").glob("X[0-9]*")):
+        if socket.name[1:].isdigit():
+            fallback["DISPLAY"] = ":" + socket.name[1:]
+            if display_has_monitor(fallback):
+                return fallback
+    if env.get("WAYLAND_DISPLAY") and not env.get("DISPLAY"):
+        return env
+    raise RuntimeError("未找到可用的板端显示器或 VNC 桌面。")
+
+
+def make_rviz_config(path, mode, topics):
+    config = yaml.safe_load((SLAM / "rviz" / "sense_slam.rviz").read_text())
+    manager = config["Visualization Manager"]
+    frame = "map" if mode == "rebuild" or "/map" in topics else "odom"
+    manager["Global Options"]["Fixed Frame"] = frame
+    manager["Views"]["Current"]["Target Frame"] = frame
+    channels = set(topics)
+    if mode == "rebuild":
+        channels.update({"/map", "/odometry/filtered", "/robot_description"})
+    displays = []
+    for display in manager["Displays"]:
+        channel = display.get("Topic", {}).get("Value")
+        if channel == "/semantic_map/rgb_detections":
+            channel = display["Topic"]["Value"] = "/camera/color/image_raw"
+        if channel in channels or display["Name"] in {"Grid", "TF"}:
+            display["Enabled"] = True
+            displays.append(display)
+    manager["Displays"] = displays
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+
+
+def saved_map(path):
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
+            return database.execute("SELECT 1 FROM Node LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+async def stop_process(process, timeout=3):
+    if process is None or process.returncode is not None:
+        return
+    try:
+        process.send_signal(signal.SIGINT)
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(process.wait(), timeout)
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await process.wait()
+        LOG.warning("Forced shutdown of offline ROS process %s", process.pid)
+
+
+@dataclass
+class Run:
+    mode: str
+    bag: Bag
+    id: str = field(default_factory=lambda: datetime.now(LOG_TIMEZONE).strftime("%Y%m%d_%H%M%S_%f"))
+    phase: str = "starting"
+    message: str = ""
+    map_path: str | None = None
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def public(self, active):
+        return {"id": self.id, "mode": self.mode, "bag": self.bag.name, "phase": self.phase,
+                "active": active, "message": self.message, "map_path": self.map_path}
+
+
+class BagSessions:
+    def __init__(self, operation_log):
+        self.log = operation_log
+        self.run = None
+        self.task = None
+
+    def state(self):
+        return self.run.public(not self.task.done()) if self.run else None
+
+    def start(self, mode, bag):
+        if self.task and not self.task.done():
+            raise ValueError("请先结束当前操作。")
+        if mode == "rebuild" and not bag.can_rebuild:
+            raise ValueError("该 rosbag 缺少重建地图所需的话题。")
+        self.run = Run(mode, bag)
+        self.task = asyncio.create_task(self._work(self.run))
+        self._update(self.run, "starting")
+        return self.state()
+
+    def stop(self, run_id):
+        if self.run is None or self.run.id != run_id:
+            raise ValueError("该操作已经结束，请刷新页面状态。")
+        if not self.task.done() and not self.run.stop.is_set():
+            self.run.stop.set()
+            self._update(self.run, "stopping")
+        return self.state()
+
+    async def close(self):
+        if self.task:
+            if not self.task.done():
+                self.stop(self.run.id)
+            await self.task
+
+    def _update(self, run, phase, message=""):
+        run.phase, run.message = phase, message
+        self.log.write("bag.status", run_id=run.id, mode=run.mode, bag=run.bag.name,
+                       phase=phase, message=message, map_path=run.map_path)
+
+    async def _work(self, run):
+        work_dir = self.log.directory / "runs" / run.id
+        map_file = MAP_DIR / run.id / f"sense_slam_{run.id}.db"
+        rviz = slam = player = None
+        waiters = []
+        phase, message = "stopped", ""
+
+        def watch(awaitable):
+            task = asyncio.create_task(awaitable)
+            waiters.append(task)
+            return task
+
+        try:
+            env = await asyncio.to_thread(desktop_environment)
+            if run.stop.is_set():
+                return
+            self.log.write("bag.desktop", run_id=run.id, display=env.get("DISPLAY") or env["WAYLAND_DISPLAY"])
+            env["SENSE_SLAM_RUN_ID"] = run.id
+            work_dir.mkdir(mode=0o700, parents=True)
+            env["ROS_LOG_DIR"] = str(work_dir)
+            config = work_dir / "desktop.rviz"
+            make_rviz_config(config, run.mode, run.bag.topics)
+            with (work_dir / "ros.log").open("ab") as output:
+                async def spawn(*args):
+                    return await asyncio.create_subprocess_exec(
+                        *args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                        stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+                    )
+
+                rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", "use_sim_time:=true")
+                if run.mode == "rebuild" and not run.stop.is_set():
+                    slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
+                                       "replay:=true", f"database_path:={map_file}")
+                if run.stop.is_set():
+                    return
+                command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
+                           "--disable-keyboard-controls"]
+                if slam:
+                    command.extend(("--topics", *REBUILD_TOPICS, "--remap", "/tf_static:=/sense/replay/tf_static"))
+                player = await spawn(*command)
+
+            stop = watch(run.stop.wait())
+            desktop_exit = watch(rviz.wait())
+            player_exit = watch(player.wait())
+            started = {stop, desktop_exit, player_exit}
+            slam_exit = watch(slam.wait()) if slam else None
+            if slam_exit:
+                started.add(slam_exit)
+            if not run.stop.is_set():
+                self._update(run, "running")
+            active, _ = await asyncio.wait(started, return_when=asyncio.FIRST_COMPLETED)
+            if stop in active or run.stop.is_set():
+                return
+            if desktop_exit in active:
+                if desktop_exit.result():
+                    raise RuntimeError("RViz 启动或运行失败，请查看板端运行日志。")
+                return
+            if slam_exit in active:
+                raise RuntimeError("SLAM 提前退出，请查看板端运行日志。")
+            if player_exit.result():
+                raise RuntimeError("rosbag 回放失败，请查看板端运行日志。")
+            if slam:
+                self._update(run, "saving")
+                await stop_process(slam, timeout=12)
+                if not await asyncio.to_thread(saved_map, map_file):
+                    raise RuntimeError("回放结束，但没有生成有效地图。")
+                run.map_path = map_file.relative_to(ROOT).as_posix()
+            if not run.stop.is_set():
+                self._update(run, "complete")
+                await asyncio.wait({stop, desktop_exit}, return_when=asyncio.FIRST_COMPLETED)
+                if not run.stop.is_set():
+                    phase = "complete"
+        except RuntimeError as error:
+            phase, message = "failed", str(error)
+        except (OSError, subprocess.SubprocessError):
+            LOG.exception("Unable to start offline ROS processes for %s", run.id)
+            phase, message = "failed", "无法启动板端程序，请查看运行日志和桌面会话。"
+        except Exception:
+            LOG.exception("Offline ROS session %s failed", run.id)
+            phase, message = "failed", "运行异常，请查看板端运行日志。"
+        finally:
+            await stop_process(player)
+            await stop_process(slam, timeout=12)
+            await stop_process(rviz)
+            if slam and not run.map_path and await asyncio.to_thread(saved_map, map_file):
+                run.map_path = map_file.relative_to(ROOT).as_posix()
+            for waiter in waiters:
+                waiter.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
+            self._update(run, phase, message)

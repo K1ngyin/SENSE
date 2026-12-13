@@ -15,9 +15,9 @@ case "${1:-start}" in
     -h|--help|help)
         printf '%s\n' '用法' '  ./start_all.sh        前台启动网页 Agent 网关' \
           '  ./start_all.sh status 查看网关状态' \
-          '  ./start_all.sh stop   停止网页网关和机器人栈'
+          '  ./start_all.sh stop   停止网页网关和当前 rosbag 操作'
         exit 0 ;;
-    status) systemctl --user status --no-pager sense-agent.service sense-board-stack.service; exit ;;
+    status) systemctl --user status --no-pager sense-agent.service; exit ;;
     stop) systemctl --user stop sense-agent.service; exit ;;
     start) ;;
     *) printf '%s\n' '参数无效。运行 ./start_all.sh --help 查看用法。' >&2; exit 2 ;;
@@ -42,7 +42,7 @@ trap 'exit 143' TERM
 
 systemctl --user start sense-agent.service
 printf '网页 Agent 控制台 http://%s:%s/\n' "${SENSE_AGENT_BIND:-100.84.21.48}" "${SENSE_AGENT_PORT:-8765}"
-printf '%s\n' 'ROS 2 栈由网页按钮单独启动。按 Ctrl+C 或关闭终端退出。'
+printf '%s\n' '通过网页启动 rosbag 回放或地图重建。按 Ctrl+C 或关闭终端退出。'
 exec 9>&-
 while systemctl --user is-active --quiet sense-agent.service; do
     sleep 2 8>&- &
