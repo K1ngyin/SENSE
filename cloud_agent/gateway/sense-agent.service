@@ -1,0 +1,18 @@
+[Unit]
+Description=SENSE board operator gateway
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/sense-agent/gateway.env
+WorkingDirectory=%h/project/SENSE
+ExecStart=/bin/bash %h/project/SENSE/cloud_agent/gateway/start.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+

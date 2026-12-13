@@ -266,6 +266,7 @@ def generate_launch_description():
             "port": chassis_port,
             "odom_topic": "/wheel/odom",
             "odom_yaw_source": odom_yaw_source,
+            "cmd_vel_topic": LaunchConfiguration("chassis_cmd_vel_topic"),
         },
         condition=live_only,
     )
@@ -325,6 +326,8 @@ def generate_launch_description():
                 default_value="true",
                 description="Enable visual loop closure and pose-graph optimization during mapping",
             ),
+            DeclareLaunchArgument("chassis_cmd_vel_topic", default_value="/cmd_vel"),
+            DeclareLaunchArgument("navigation_output_topic", default_value="/cmd_vel"),
             DeclareLaunchArgument("camera_x", default_value="0.0"),
             DeclareLaunchArgument("camera_y", default_value="0.0"),
             DeclareLaunchArgument("camera_z", default_value="0.10"),
@@ -385,7 +388,11 @@ def generate_launch_description():
             ),
             _include(
                 "sense_slam", "navigation.launch.py",
-                {"replay": replay, "nav_rviz": LaunchConfiguration("nav_rviz")},
+                {
+                    "replay": replay,
+                    "nav_rviz": LaunchConfiguration("nav_rviz"),
+                    "navigation_output_topic": LaunchConfiguration("navigation_output_topic"),
+                },
                 condition=navigation,
             ),
             Node(

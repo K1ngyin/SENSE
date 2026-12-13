@@ -16,6 +16,7 @@ def _nodes(context):
     params = str(share / "config/navigation.yaml")
     replay = IfCondition(LaunchConfiguration("replay")).evaluate(context)
     clock = {"use_sim_time": replay}
+    output_topic = "/navigation/replay_cmd_vel" if replay else LaunchConfiguration("navigation_output_topic")
     servers = [
         ("nav2_controller", "controller_server"),
         ("nav2_planner", "planner_server"),
@@ -36,7 +37,7 @@ def _nodes(context):
             package="sense_slam", executable="navigation_guard", output="screen",
             on_exit=Shutdown(reason="Navigation guard exited"),
             parameters=[params, clock],
-            remappings=[("cmd_vel", "/navigation/replay_cmd_vel")] if replay else [],
+            remappings=[("cmd_vel", output_topic)],
         ),
     ]
     for package, name in servers:
@@ -81,5 +82,6 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("replay", default_value="false"),
         DeclareLaunchArgument("nav_rviz", default_value="false"),
+        DeclareLaunchArgument("navigation_output_topic", default_value="/cmd_vel"),
         OpaqueFunction(function=_nodes),
     ])

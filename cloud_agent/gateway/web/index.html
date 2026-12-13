@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SENSE 机器人控制台</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/console.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true">S</span><span>SENSE <small>机器人控制台</small></span></div>
+    <span id="connection" class="connection">待连接</span>
+  </header>
+  <main>
+    <p id="notice" role="status"></p>
+    <div id="console">
+      <div class="heading">
+        <h1>任务控制</h1>
+        <button id="stop" class="stop">取消全部任务</button>
+      </div>
+      <dl id="robot-status" class="stats" aria-label="板端状态"></dl>
+      <div class="workspace">
+        <section class="panel command">
+          <h2>发送指令</h2>
+          <form id="task-form">
+            <label for="instruction">自然语言指令</label>
+            <textarea id="instruction" rows="3" maxlength="1000" placeholder="例如：地图上有哪些椅子？" required></textarea>
+            <div class="examples" aria-label="示例指令">
+              <button type="button">查看小车状态</button>
+              <button type="button">地图上有哪些椅子？</button>
+              <button type="button">探索当前地图</button>
+              <button type="button">前往第三排左侧过道</button>
+            </div>
+            <button class="primary" type="submit">提交指令</button>
+          </form>
+        </section>
+        <section class="panel map">
+          <div class="heading"><h2>实时占据地图</h2><button id="refresh-map" type="button">刷新</button></div>
+          <figure>
+            <img id="grid" alt="板端 ROS 2 实时占据地图" hidden>
+            <figcaption id="map-note">等待板端地图</figcaption>
+          </figure>
+        </section>
+        <section class="panel tasks">
+          <h2>任务记录</h2>
+          <div id="history"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
+
