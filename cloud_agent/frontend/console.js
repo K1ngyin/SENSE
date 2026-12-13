@@ -58,7 +58,12 @@ function render() {
     pane.status.dataset.phase = run?.phase || "";
     if (pane.map) {
       pane.map.hidden = !run?.map_path;
-      pane.map.textContent = run?.map_path ? "地图已保存到 " + run.map_path : "";
+      if (run?.semantic_map_path) {
+        const directory = run.semantic_map_path.slice(0, run.semantic_map_path.lastIndexOf("/") + 1);
+        pane.map.textContent = "栅格与语义地图已保存到 " + directory;
+      } else {
+        pane.map.textContent = run?.map_path ? "地图已保存到 " + run.map_path : "";
+      }
     }
   }
 }

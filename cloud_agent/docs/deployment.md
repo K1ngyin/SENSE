@@ -3,7 +3,7 @@
 计算板运行网页和离线 ROS 2 工具。登录计算板桌面后，在同一 tailnet 打开 [控制台](http://100.84.21.48:8765/)。
 
 - **Rosbag 回放**读取 `save/rosbag/` 下带 `metadata.yaml` 的 ROS 2 数据目录，在板端桌面打开 RViz 并播放记录的话题。
-- **Rosbag 重建地图**只列出包含 RGB-D、轮速、IMU 和静态 TF 的数据。它根据录制的数据重新估计里程计并用 RTAB-Map 建图，数据库保存到 `save/maps/<运行时间>/`。
+- **Rosbag 重建地图**只列出包含 RGB-D、轮速、IMU 和静态 TF 的数据。它用 RTAB-Map 重建栅格地图，并用板端 YOLOv8n RKNN 模型构建语义地图。RViz 显示识别画面与物体标记。数据库和 `semantic_map.json` 保存到 `save/maps/<运行时间>/`，有栅格数据时也保存语义叠加图 `semantic_map.png`。
 - 两项操作共用一套离线 ROS 会话。回放完成后可以继续在 RViz 查看结果，点击「结束」关闭本次会话。重建中提前结束时，已生成的地图也会保存。
 - 操作记录在 `save/agent_logs/YYYY-MM-DD.jsonl`，ROS 和 RViz 的运行输出在 `save/agent_logs/runs/<运行时间>/ros.log`。
 

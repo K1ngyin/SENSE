@@ -4,6 +4,7 @@ import asyncio
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
+import json
 import logging
 import os
 from pathlib import Path
@@ -112,11 +113,12 @@ def make_rviz_config(path, mode, topics):
     manager["Views"]["Current"]["Target Frame"] = frame
     channels = set(topics)
     if mode == "rebuild":
-        channels.update({"/map", "/odometry/filtered", "/robot_description"})
+        channels.update({"/map", "/odometry/filtered", "/robot_description",
+                         "/semantic_map/markers", "/semantic_map/rgb_detections"})
     displays = []
     for display in manager["Displays"]:
         channel = display.get("Topic", {}).get("Value")
-        if channel == "/semantic_map/rgb_detections":
+        if mode == "playback" and channel == "/semantic_map/rgb_detections":
             channel = display["Topic"]["Value"] = "/camera/color/image_raw"
         if channel in channels or display["Name"] in {"Grid", "TF"}:
             display["Enabled"] = True
@@ -125,12 +127,26 @@ def make_rviz_config(path, mode, topics):
     path.write_text(yaml.safe_dump(config, sort_keys=False))
 
 
-def saved_map(path):
+def map_outputs(path):
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
-            return database.execute("SELECT 1 FROM Node LIMIT 1").fetchone() is not None
+            if database.execute("SELECT 1 FROM Node LIMIT 1").fetchone() is None:
+                return None, None
     except sqlite3.Error:
-        return False
+        return None, None
+
+    semantic = path.with_name("semantic_map.json")
+    semantic_path = None
+    try:
+        snapshot = json.loads(semantic.read_text(encoding="utf-8"))
+        if (snapshot["frame_id"] == "map" and snapshot["map_version"] == path.parent.name
+                and snapshot["slam_database"] == str(path) and isinstance(snapshot["objects"], list)
+                and snapshot["stats"]["inferred_frames"] > 0
+                and snapshot["stats"]["paired_frames"] > 0):
+            semantic_path = semantic.relative_to(ROOT).as_posix()
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return path.relative_to(ROOT).as_posix(), semantic_path
 
 
 async def stop_process(process, timeout=3):
@@ -159,11 +175,13 @@ class Run:
     phase: str = "starting"
     message: str = ""
     map_path: str | None = None
+    semantic_map_path: str | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
 
     def public(self, active):
         return {"id": self.id, "mode": self.mode, "bag": self.bag.name, "phase": self.phase,
-                "active": active, "message": self.message, "map_path": self.map_path}
+                "active": active, "message": self.message, "map_path": self.map_path,
+                "semantic_map_path": self.semantic_map_path}
 
 
 class BagSessions:
@@ -202,7 +220,8 @@ class BagSessions:
     def _update(self, run, phase, message=""):
         run.phase, run.message = phase, message
         self.log.write("bag.status", run_id=run.id, mode=run.mode, bag=run.bag.name,
-                       phase=phase, message=message, map_path=run.map_path)
+                       phase=phase, message=message, map_path=run.map_path,
+                       semantic_map_path=run.semantic_map_path)
 
     async def _work(self, run):
         work_dir = self.log.directory / "runs" / run.id
@@ -236,7 +255,7 @@ class BagSessions:
                 rviz = await spawn("rviz2", "-d", str(config), "--ros-args", "-p", "use_sim_time:=true")
                 if run.mode == "rebuild" and not run.stop.is_set():
                     slam = await spawn("ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
-                                       "replay:=true", f"database_path:={map_file}")
+                                       "replay:=true", "semantic_map:=true", f"database_path:={map_file}")
                 if run.stop.is_set():
                     return
                 command = ["ros2", "bag", "play", str(run.bag.path), "--clock", "--delay", "3",
@@ -268,9 +287,11 @@ class BagSessions:
             if slam:
                 self._update(run, "saving")
                 await stop_process(slam, timeout=12)
-                if not await asyncio.to_thread(saved_map, map_file):
+                run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
+                if not run.map_path:
                     raise RuntimeError("回放结束，但没有生成有效地图。")
-                run.map_path = map_file.relative_to(ROOT).as_posix()
+                if not run.semantic_map_path:
+                    raise RuntimeError("栅格地图已保存，语义建图未生成有效结果。请查看板端运行日志。")
             if not run.stop.is_set():
                 self._update(run, "complete")
                 await asyncio.wait({stop, desktop_exit}, return_when=asyncio.FIRST_COMPLETED)
@@ -288,8 +309,8 @@ class BagSessions:
             await stop_process(player)
             await stop_process(slam, timeout=12)
             await stop_process(rviz)
-            if slam and not run.map_path and await asyncio.to_thread(saved_map, map_file):
-                run.map_path = map_file.relative_to(ROOT).as_posix()
+            if slam and not run.map_path:
+                run.map_path, run.semantic_map_path = await asyncio.to_thread(map_outputs, map_file)
             for waiter in waiters:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
