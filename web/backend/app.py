@@ -1,4 +1,4 @@
-"""Serve the rosbag console and supervise its offline desktop sessions."""
+"""Serve the SENSE web console and supervise its ROS desktop sessions."""
 
 from contextlib import asynccontextmanager
 from ipaddress import ip_address

@@ -1,7 +1,0 @@
-string map_version
-uint16 duration_seconds
----
-string reason
----
-string phase
-

@@ -1,1 +1,1 @@
-"""SENSE robot agent."""
+"""SENSE web console."""

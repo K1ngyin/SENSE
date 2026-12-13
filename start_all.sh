@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep only the Agent web gateway attached to this terminal.
+# Keep only the web gateway attached to this terminal.
 set -eo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -13,9 +13,9 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
 
 case "${1:-start}" in
     -h|--help|help)
-        printf '%s\n' '用法' '  ./start_all.sh        前台启动网页 Agent 网关' \
+        printf '%s\n' '用法' '  ./start_all.sh        前台启动网页网关' \
           '  ./start_all.sh status 查看网关状态' \
-          '  ./start_all.sh stop   停止网页网关和当前 rosbag 操作'
+          '  ./start_all.sh stop   停止网页网关和当前会话'
         exit 0 ;;
     status) systemctl --user status --no-pager sense-agent.service; exit ;;
     stop) systemctl --user stop sense-agent.service; exit ;;
@@ -41,7 +41,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 systemctl --user start sense-agent.service
-printf '网页 Agent 控制台 http://%s:%s/\n' "${SENSE_AGENT_BIND:-100.84.21.48}" "${SENSE_AGENT_PORT:-8765}"
+printf '网页控制台 http://%s:%s/\n' "${SENSE_AGENT_BIND:-100.84.21.48}" "${SENSE_AGENT_PORT:-8765}"
 printf '%s\n' '在网页选择建图与录制、rosbag 回放或重建地图。按 Ctrl+C 或关闭终端退出。'
 exec 9>&-
 while systemctl --user is-active --quiet sense-agent.service; do

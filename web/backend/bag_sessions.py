@@ -92,7 +92,6 @@ def desktop_environment():
         env.pop(key, None)
         if desktop.get(key):
             env[key] = desktop[key]
-    env.pop("DEEPSEEK_API_KEY", None)
     # Keep all replayed ROS topics local and separate from the live robot domain.
     env.update(ROS_LOCALHOST_ONLY="1", ROS_DOMAIN_ID="72" if env.get("ROS_DOMAIN_ID") == "71" else "71",
                SENSE_PROJECT_ROOT=str(ROOT))

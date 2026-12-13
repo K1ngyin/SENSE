@@ -1,1 +1,0 @@
-"""Board gateway tests."""

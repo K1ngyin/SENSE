@@ -1,1 +1,1 @@
-"""Board-hosted SENSE Agent backend."""
+"""Board-hosted SENSE web backend."""

@@ -5,14 +5,17 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .bag_sessions import available_bags
-from .contracts import StrictModel
 from .map_catalog import saved_maps
 
 router = APIRouter()
 Mode = Literal["playback", "rebuild"]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
 class StartBag(StrictModel):
