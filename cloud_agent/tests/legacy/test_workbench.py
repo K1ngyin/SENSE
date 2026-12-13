@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from cloud_agent.workbench import load_snapshot, run_demo_instruction, workspace_info
+from cloud_agent.legacy.workbench import load_snapshot, run_demo_instruction, workspace_info
 
 
 def run(text):
@@ -61,7 +61,7 @@ class WorkbenchTests(unittest.TestCase):
         self.assertNotIn("navigate_to_pose", [step["tool"] for step in row["trace"]])
 
     def test_unknown_task_with_and_without_a_configured_model(self):
-        with patch.dict(os.environ, {}, clear=True), patch("cloud_agent.workbench.interpret") as classify:
+        with patch.dict(os.environ, {}, clear=True), patch("cloud_agent.legacy.workbench.interpret") as classify:
             self.assertEqual(run("请完成任务")["status"], "NEEDS_CLARIFICATION")
             classify.assert_not_called()
             os.environ.update(SENSE_MODEL_URL="http://localhost/model", SENSE_MODEL="demo")

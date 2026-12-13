@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from cloud_agent.intent import interpret, parse_reply, validate
+from cloud_agent.legacy.intent import interpret, parse_reply, validate
 
 
 def response(args):

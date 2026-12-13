@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cloud_agent import vision
+from cloud_agent.legacy import vision
 
 
 def png():

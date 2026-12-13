@@ -21,9 +21,9 @@ from sense_agent_interfaces.action import Explore
 from std_msgs.msg import Bool, String
 from tf2_ros import TransformBroadcaster
 
-from cloud_agent.gateway.contracts import Intent, Waypoint, Waypoints
-from cloud_agent.gateway.ros_bridge import Robot, RobotError, semantic_qos
-from cloud_agent.gateway.workflow import Tasks
+from cloud_agent.backend.contracts import Intent, Waypoint, Waypoints
+from cloud_agent.backend.ros.ros_bridge import Robot, RobotError, semantic_qos
+from cloud_agent.backend.workflow import Tasks
 
 
 class BoardFixture(Node):

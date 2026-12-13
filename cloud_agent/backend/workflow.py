@@ -12,7 +12,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .contracts import Intent, Waypoint, normalized
 from .model import ModelUnavailable
-from .ros_bridge import RobotError
+from .ros.ros_bridge import RobotError
 
 LOG = logging.getLogger(__name__)
 CATEGORIES = {"椅子": "chair", "瓶子": "bottle", "水瓶": "bottle", "行李箱": "suitcase",

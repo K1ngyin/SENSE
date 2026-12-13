@@ -1,24 +1,24 @@
-"""FastAPI entry point for the board-hosted operator console."""
+"""Compose the board gateway and the operator console for same-origin deployment."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 import os
 from pathlib import Path
-from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 import httpx
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 
-from .contracts import Instruction, Selection, Waypoints
+from .api import robot_error, router
+from .contracts import Waypoints
 from .model import DeepSeek
-from .ros_bridge import Robot, RobotError
+from .ros.ros_bridge import Robot, RobotError
 from .workflow import Tasks
 
-UI = Path(__file__).resolve().parent / "web"
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 BASE = Path.home() / ".config" / "sense-agent"
 
 
@@ -86,75 +86,7 @@ def create_app():
         )
         return response
 
-    def get_task(request, task_id):
-        manager = request.app.state.tasks
-        task = manager.tasks.get(str(task_id))
-        if task is None:
-            raise HTTPException(404, "任务不存在或已清理。")
-        return manager, manager.refresh(task)
-
-    @app.exception_handler(RobotError)
-    async def robot_error(_, error):
-        status_code = {"BUSY": 409, "INVALID_SELECTION": 409, "MOTION_DISABLED": 409, "NO_MAP": 404}
-        return JSONResponse({"status": error.status, "detail": error.message}, status_code.get(error.status, 503))
-
-    @app.get("/", include_in_schema=False)
-    async def index():
-        return FileResponse(UI / "index.html")
-
-    @app.get("/console.js", include_in_schema=False)
-    async def script():
-        return FileResponse(UI / "console.js", media_type="text/javascript")
-
-    @app.get("/console.css", include_in_schema=False)
-    async def style():
-        return FileResponse(UI / "console.css", media_type="text/css")
-
-    @app.get("/health")
-    async def health():
-        return {"status": "ok"}
-
-    @app.get("/api/status")
-    async def status(request: Request):
-        return request.app.state.robot.status()
-
-    @app.get("/api/map.png")
-    async def map_image(request: Request):
-        png = await asyncio.to_thread(request.app.state.robot.map_png)
-        return Response(png, media_type="image/png")
-
-    @app.get("/api/tasks")
-    async def recent(request: Request):
-        manager = request.app.state.tasks
-        return [manager.refresh(task).public() for task in reversed(tuple(manager.tasks.values())[-20:])]
-
-    @app.post("/api/tasks", status_code=202)
-    async def submit(body: Instruction, request: Request):
-        return request.app.state.tasks.add(body.instruction).public()
-
-    @app.get("/api/tasks/{task_id}")
-    async def get(task_id: UUID, request: Request):
-        _, task = get_task(request, task_id)
-        return task.public()
-
-    @app.post("/api/tasks/{task_id}/confirm", status_code=202)
-    async def confirm(task_id: UUID, body: Selection, request: Request):
-        manager, task = get_task(request, task_id)
-        manager.confirm(task, body.target_id)
-        return task.public()
-
-    @app.post("/api/tasks/{task_id}/cancel", status_code=202)
-    async def cancel(task_id: UUID, request: Request):
-        manager, task = get_task(request, task_id)
-        manager.cancel(task)
-        return task.public()
-
-    @app.post("/api/stop", status_code=202)
-    async def stop(request: Request):
-        manager = request.app.state.tasks
-        active = manager.stop()
-        return {"active_task_id": active.id if active else None,
-                "message": "已请求取消板端运动。" if active else "已清除待确认任务，当前没有 Agent 发起的运动。"}
-
+    app.add_exception_handler(RobotError, robot_error)
+    app.include_router(router)
+    app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="console")
     return app
-

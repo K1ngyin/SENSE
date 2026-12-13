@@ -23,8 +23,8 @@ from sense_agent_interfaces.action import Explore
 from std_msgs.msg import Bool, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from ..map_feed import _render
-from .contracts import SemanticMap
+from ...shared.map_image import render_grid_png
+from ..contracts import SemanticMap
 
 LOG = logging.getLogger(__name__)
 TERMINAL = {GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED}
@@ -140,7 +140,7 @@ class Robot(Node):
         grid = self.grid_snapshot()
         if grid is None:
             raise RobotError("NO_MAP", "当前没有实时占据地图。")
-        return _render(list(grid.data), grid.info.width, grid.info.height)
+        return render_grid_png(list(grid.data), grid.info.width, grid.info.height)
 
     def wheel_still(self):
         sample = self.wheel

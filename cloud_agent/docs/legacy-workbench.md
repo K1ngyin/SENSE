@@ -1,6 +1,6 @@
-# SENSE 云端 Agent 与三人联调
+# 本地模拟、视觉工作台与历史联调
 
-计算板运行的自然语言控制台及 ROS 2 部署说明见[板端 Agent Gateway](gateway/README.md)。
+板端正式控制台的运行方式见[部署说明](deployment.md)。
 
 ## 机器人云端 Agent 工作台
 
@@ -9,8 +9,8 @@
 在 **Windows 本机**的 SENSE 仓库根目录执行以下命令。已有 Pillow 的电脑可以直接执行第二行。
 
 ```powershell
-python -m pip install -r cloud_agent/requirements-vision.txt
-python -m cloud_agent.vision --open
+python -m pip install -r cloud_agent/legacy/requirements.txt
+python -m cloud_agent.legacy.vision --open
 ```
 
 浏览器打开 http://127.0.0.1:8765/ 。先运行一条模拟任务，查看工具调用记录。图像识别支持选择或拖入 JPEG/PNG（最大 8 MiB），点击识别后才会将图片和问题发送给所选服务。服务会校正图片方向、移除元数据并缩放过大的图片。网页监听本机回环地址。
@@ -29,7 +29,7 @@ $env:SENSE_CODEX_PATH = Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation
 本组开发电脑保存了一张板端 RGB 样片、这张样片的 Codex 识别回执，以及一份 12 月 2 日的 ROS 2 巡检。用下面的命令可同时加载这些资料。查看样片的已有回执无需重新调用模型，服务会核对原图的 SHA-256。巡检时间、节点名称及采样消息数都取自当时的记录。这些本地文件位于 Git 忽略的目录中。其他电脑可以省略三个文件参数，再从页面选择自己的图片。按 `Ctrl+C` 结束前台服务。
 
 ```powershell
-python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.png" --snapshot "doc/tmp/scene-vision/ros-inventory-20261202-140037.json" --sample-report "doc/tmp/scene-vision/sample-report.json" --open
+python -m cloud_agent.legacy.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.png" --snapshot "doc/tmp/scene-vision/ros-inventory-20261202-140037.json" --sample-report "doc/tmp/scene-vision/sample-report.json" --open
 ```
 
 离线自动化测试使用测试回执；在页面中发起的识别使用所选模型实际返回的数据。[Codex 非交互运行](https://developers.openai.com/codex/noninteractive/) · [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)
@@ -72,7 +72,7 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 
 网页的 `GET /api/workspace` 提供历史巡检摘要、数据接入状态和任务预设，`POST /api/task` 接受 `{"instruction":"…"}`，返回标为 `simulation` 的工具调用记录。板端的 `/v1/poll`、`/v1/result` 由下文的 Gateway 配合独立运行。地图与位姿可分别接入，缺少数据的区域会显示相应提示。
 
-课程把 **12 月 16 日的检查点**定为“云端任务请求与机器人端的基础交互”。建议先展示一句“查询小车状态”取得带时间的实机回执，再展示“探索会议室，找到会议桌并到桌旁”的多步任务。验收记录要写明回执来自香橙派、软件模拟器，还是开发电脑。项目方案另列完整语义导航、安全降级等五个实施阶段。[第一周概要](../doc/课程文档/第一周.md) · [项目方案](../doc/plan.md) · [硬件接入步骤](../doc/流程记录.md)
+课程把 **12 月 16 日的检查点**定为“云端任务请求与机器人端的基础交互”。建议先展示一句“查询小车状态”取得带时间的实机回执，再展示“探索会议室，找到会议桌并到桌旁”的多步任务。验收记录要写明回执来自香橙派、软件模拟器，还是开发电脑。项目方案另列完整语义导航、安全降级等五个实施阶段。[第一周概要](../../doc/课程文档/第一周.md) · [项目方案](../../doc/plan.md) · [硬件接入步骤](../../doc/流程记录.md)
 
 ## 项目从接线到验收
 
@@ -88,7 +88,7 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 | 12/16，云端基础交互 | 云端启动 Agent，板端 Gateway 主动领取高层请求，调用本地能力并回传状态。先验状态查询。运动工具须等端侧实现了对应 Action、安全监督和物理急停，并经现场验证后再接入。 | 一条真实 request_id 的请求、板端回执、云端任务结果；故障案例留存实际返回。 |
 | 完整系统联调 | 语义查询 → 必要时 Frontier 探索 → 查询目标 → 端侧生成可达目标引用 → 本地导航 → 回报结果。分开验证多目标、地图变更、网络中断、定位丢失和导航阻塞。 | 对照日志、地图版本、最终任务状态和车端停止/降级记录。 |
 
-仓库已有 [底盘驱动](../ros2_ws/src/chassis_driver/README.md) 和 [相机驱动](../ros2_ws/src/astra_camera_driver/README.md)。底盘驱动的 /odom 是积分里程计，驱动不广播 TF，电池话题已知量为电压。相机深度为 16UC1、单位毫米、0 为无效；实际配准情况决定 frame_id。这些区别会直接影响是否能把“会议桌”定位到正确地图。仓库内的驱动定义不能替代当天的实机测量。
+仓库已有 [底盘驱动](../../ros2_ws/src/chassis_driver/README.md) 和 [相机驱动](../../ros2_ws/src/astra_camera_driver/README.md)。底盘驱动的 /odom 是积分里程计，驱动不广播 TF，电池话题已知量为电压。相机深度为 16UC1、单位毫米、0 为无效；实际配准情况决定 frame_id。这些区别会直接影响是否能把“会议桌”定位到正确地图。仓库内的驱动定义不能替代当天的实机测量。
 
 ## 你向两位队友要什么
 
@@ -103,7 +103,7 @@ python -m cloud_agent.vision --sample "doc/tmp/scene-vision/board-rgb-20261124.p
 从仓库根目录执行。命令行 Agent 使用 Python 3.10 及以上版本的标准库；完整工作台及其图片测试还需要安装上面的 Pillow 依赖。
 
 ```powershell
-python -m unittest discover -s cloud_agent -p "test_*.py" -v
+python -m unittest discover -s cloud_agent/tests/legacy -p "test_*.py" -v
 python -m cloud_agent --example
 ```
 
@@ -127,7 +127,7 @@ python -m cloud_agent "探索会议室，找到会议桌并到桌旁"
 单窗口验收可以在 Windows PowerShell 的仓库根目录运行下面一条命令。它会启动本机临时 Agent，打开经过主机密钥校验的 SSH 连接，自动发起 get_robot_state，在本机保存带 request_id 的真实回执。文件名须是尚未使用的路径；把 SSH 目标换成组内核验的值。
 
 ```powershell
-python -m cloud_agent.readonly_link 用户名@板子的Tailscale地址 --check --output ../board-check.json
+python -m cloud_agent.legacy.readonly_link 用户名@板子的Tailscale地址 --check --output ../board-check.json
 ```
 
 要展示自己输入指令的过程，可按以下步骤打开两个窗口。
@@ -143,7 +143,7 @@ python -m cloud_agent.readonly_link 用户名@板子的Tailscale地址 --check -
 2. 在窗口 B 运行以下命令，把参数换成组内核验过的 SSH 目标。SSH 将板端回环端口 18787 转发到电脑回环端口 8787。两端口均可用 CLI 参数调整。
 
    ```powershell
-   python -m cloud_agent.readonly_link 用户名@板子的Tailscale地址
+   python -m cloud_agent.legacy.readonly_link 用户名@板子的Tailscale地址
    ```
 
 3. 在窗口 A 的提示符输入 /state。如果配置了模型，也可以输入“查看小车现在的状态”。确认 mode=gateway、status=SUCCESS、source=readonly_host_probe，核对 hostname 与 observed_at。探针处理一次请求就退出。若超时，请依次核对 board 在线状态、SSH 主机指纹和登录结果、反向端口转发权限、两窗口令牌，以及 A 是否在 B 启动前开始监听。

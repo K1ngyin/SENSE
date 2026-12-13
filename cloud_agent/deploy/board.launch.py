@@ -33,7 +33,7 @@ def generate_launch_description():
         DeclareLaunchArgument("agent_python"),
         OpaqueFunction(function=start_slam),
         ExecuteProcess(
-            cmd=[LaunchConfiguration("agent_python"), "-m", "cloud_agent.gateway.explore_server",
+            cmd=[LaunchConfiguration("agent_python"), "-m", "cloud_agent.backend.ros.explore_server",
                  "--ros-args", "-p", "move:=true", "-r", "/cmd_vel:=/sense/control/explore_input"],
             additional_env={"SENSE_EXPLORE_ENABLED": "1"},
             name="agent_explore",

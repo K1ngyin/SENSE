@@ -26,7 +26,7 @@
 
 ## 闭环接口
 
-`contracts.py` 校验用户请求、模型意图、地图和停靠点。`model.py` 通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 请求结构化意图。`workflow.py` 使用 LangGraph 编排查询、确认、执行、限时探索后的复查及故障回报。`ros_bridge.py` 订阅板端 ROS 2 数据，通过 Action 启动和取消任务。`explore_server.py` 用 Action 封装现有的 `sense_explore` 控制器。现有模拟、视觉和拉取协议入口仍可分别运行。
+`backend/contracts.py` 校验用户请求、模型意图、地图和停靠点。`backend/model.py` 通过 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) 请求结构化意图。`backend/workflow.py` 使用 LangGraph 编排查询、确认、执行、限时探索后的复查及故障回报。`backend/ros/ros_bridge.py` 订阅板端 ROS 2 数据，通过 Action 启动和取消任务。`backend/ros/explore_server.py` 用 Action 封装现有的 `sense_explore` 控制器。现有模拟、视觉和拉取协议入口仍可分别运行。
 
 | 方法 | 接口 | 请求或用途 |
 | --- | --- | --- |
@@ -49,12 +49,12 @@ cd ~/project/SENSE
 source /opt/ros/humble/setup.bash
 (cd ros2_ws && colcon build --packages-select sense_agent_interfaces)
 python3 -m venv --system-site-packages ~/.local/share/sense-agent/venv
-~/.local/share/sense-agent/venv/bin/python -m pip install -r cloud_agent/gateway/requirements.txt
+~/.local/share/sense-agent/venv/bin/python -m pip install -r cloud_agent/backend/requirements.txt
 systemctl --user status sense-agent.service
 journalctl --user -u sense-agent.service -n 30
 ```
 
-首次部署把 `sense-agent.service` 安装到 `~/.config/systemd/user/`，配置 0600 环境文件，再执行 `systemctl --user daemon-reload`，通过 `./start_all.sh` 启动。常用环境参数如下。
+首次部署把 `cloud_agent/deploy/sense-agent.service` 安装到 `~/.config/systemd/user/`，配置 0600 环境文件，再执行 `systemctl --user daemon-reload`，通过 `./start_all.sh` 启动。常用环境参数如下。
 
 | 参数 | 用途 |
 | --- | --- |
@@ -77,7 +77,7 @@ cd ~/project/SENSE
 source /opt/ros/humble/setup.bash
 source ros2_ws/install/setup.bash
 SENSE_EXPLORE_ENABLED=1 ~/.local/share/sense-agent/venv/bin/python \
-  -m cloud_agent.gateway.explore_server \
+  -m cloud_agent.backend.ros.explore_server \
   --ros-args -p move:=true -r /cmd_vel:=/sense/control/explore_input
 ```
 

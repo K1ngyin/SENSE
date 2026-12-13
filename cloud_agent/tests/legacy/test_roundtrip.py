@@ -4,10 +4,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from cloud_agent.agent import run_task
-from cloud_agent.intent import interpret
-from cloud_agent.readonly_link import read_one
-from cloud_agent.transport import serve_gateway
+from cloud_agent.legacy.agent import run_task
+from cloud_agent.legacy.intent import interpret
+from cloud_agent.legacy.readonly_link import read_one
+from cloud_agent.legacy.transport import serve_gateway
 
 
 class RoundTripTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class RoundTripTests(unittest.TestCase):
             {"type": "function", "function": {"name": "select_task", "arguments": '{"task":"state"}'}}
         ]}}]}
         env = {"SENSE_MODEL": "fixture", "SENSE_MODEL_URL": "https://example.invalid/v1/chat/completions"}
-        with patch.dict("os.environ", env), patch("cloud_agent.intent.request.build_opener") as client:
+        with patch.dict("os.environ", env), patch("cloud_agent.legacy.intent.request.build_opener") as client:
             client.return_value.open.return_value = io.BytesIO(json.dumps(envelope).encode())
             intent = interpret("板子现在是什么状态？")
             req = client.return_value.open.call_args.args[0]

@@ -4,7 +4,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from cloud_agent.transport import MAX_BODY, serve_gateway
+from cloud_agent.legacy.transport import MAX_BODY, serve_gateway
 
 
 class TransportTests(unittest.TestCase):

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from urllib import error
 
-from cloud_agent import vision_providers as vision
+from cloud_agent.legacy import vision_providers as vision
 
 
 SCENE = {"summary": "画面里能看到桌子。", "objects": [

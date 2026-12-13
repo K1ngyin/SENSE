@@ -47,7 +47,7 @@ case "${1:-start}" in
         shift
         load_ros
         export SENSE_PROJECT_ROOT="$root"
-        exec ros2 launch "$root/cloud_agent/gateway/board.launch.py" "$@"
+        exec ros2 launch "$root/cloud_agent/deploy/board.launch.py" "$@"
         ;;
     -h|--help|help) usage; exit 0 ;;
     start|stop|status|logs) ;;
@@ -201,7 +201,7 @@ expected=(/chassis_driver /astra_camera_node /rtabmap /semantic_map /sense_explo
 if [[ $navigation == true ]]; then
     expected+=(/navigation_guard /bt_navigator /controller_server /planner_server)
 fi
-if ! python3 "$root/cloud_agent/gateway/wait_for_board.py" "$stack" "${expected[@]}"; then
+if ! python3 "$root/cloud_agent/deploy/wait_for_board.py" "$stack" "${expected[@]}"; then
     fail 'ROS 2 栈未能启动。请运行 ./start_all.sh logs 查看原因。'
 fi
 printf '%s\n' 'ROS 2 节点已启动。网页会在数据收到后显示实时地图和动作状态。'

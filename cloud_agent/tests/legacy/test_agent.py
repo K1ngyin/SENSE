@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from cloud_agent.agent import poll_task, run_task, run_until
+from cloud_agent.legacy.agent import poll_task, run_task, run_until
 
 
 def ok(**data):
@@ -152,7 +152,7 @@ class WorkflowTests(unittest.TestCase):
             objects(), READY, running("x"), *[running("x") for _ in range(5)], ok(task_id="x"),
             objects("desk"), READY, ok(**GOAL, reachable=True), running("n"), running("n"), ok(task_id="n"),
         ])
-        with patch("cloud_agent.agent.time.sleep"):
+        with patch("cloud_agent.legacy.agent.time.sleep"):
             result = run_until("找到桌子并过去", {"task": "find_and_navigate", "category": "table"},
                                caller, wait_seconds=60)
         self.assertEqual(result["status"], "SUCCESS")
@@ -166,7 +166,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_failed_long_action_is_not_replayed(self):
         caller = Mock(side_effect=[objects(), READY, running("x"), running("x"), TimeoutError()])
-        with patch("cloud_agent.agent.time.sleep"):
+        with patch("cloud_agent.legacy.agent.time.sleep"):
             result = run_until("找桌子", {"task": "find", "category": "table"}, caller, wait_seconds=60)
         self.assertEqual((result["status"], caller.call_count), ("TIMEOUT", 5))
         self.assertEqual(result["data"], {"task_id": "x", "action_kind": "explore",
@@ -177,13 +177,13 @@ class WorkflowTests(unittest.TestCase):
             for task in ("find", "find_and_navigate"):
                 caller = Mock(side_effect=[objects(), READY, running("x"), running("x"), ok(task_id="x"),
                                            objects(*candidates)])
-                with patch("cloud_agent.agent.time.sleep"):
+                with patch("cloud_agent.legacy.agent.time.sleep"):
                     result = run_until("找桌子", {"task": task, "category": "table"}, caller, wait_seconds=60)
                 self.assertEqual((result["status"], caller.call_count), (expected, 6))
 
     def test_expired_wait_returns_resume_information(self):
         caller = Mock(side_effect=[objects(), READY, running("x"), running("x"), running("x")])
-        with patch("cloud_agent.agent.time.monotonic", side_effect=[0, 0, 1, 1.5]), patch("cloud_agent.agent.time.sleep"):
+        with patch("cloud_agent.legacy.agent.time.monotonic", side_effect=[0, 0, 1, 1.5]), patch("cloud_agent.legacy.agent.time.sleep"):
             result = run_until("找到桌子并过去", {"task": "find_and_navigate", "category": "table"},
                                caller, wait_seconds=2, poll_interval=1)
         self.assertEqual(result["status"], "RUNNING")

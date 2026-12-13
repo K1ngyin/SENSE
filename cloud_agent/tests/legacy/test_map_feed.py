@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cloud_agent import map_feed
-from cloud_agent.map_feed import MapConflict, MapFeed
+from cloud_agent.legacy import map_feed
+from cloud_agent.legacy.map_feed import MapConflict, MapFeed
+from cloud_agent.shared.map_image import FREE, OCCUPIED, UNKNOWN
 
 
 T0 = "2026-12-02T10:00:00Z"
@@ -47,11 +48,11 @@ class MapFeedTests(unittest.TestCase):
         with Image.open(BytesIO(self.feed.image(revision))) as image:
             self.assertEqual(image.size, (2, 2))
             rgb = image.convert("RGB")
-            self.assertEqual(rgb.getpixel((0, 0)), map_feed.OCCUPIED)
-            self.assertEqual(rgb.getpixel((0, 1)), map_feed.UNKNOWN)
-            self.assertEqual(rgb.getpixel((1, 1)), map_feed.FREE)
+            self.assertEqual(rgb.getpixel((0, 0)), OCCUPIED)
+            self.assertEqual(rgb.getpixel((0, 1)), UNKNOWN)
+            self.assertEqual(rgb.getpixel((1, 1)), FREE)
             self.assertTrue(all(dark < mid < light for dark, mid, light in zip(
-                map_feed.OCCUPIED, rgb.getpixel((1, 0)), map_feed.FREE)))
+                OCCUPIED, rgb.getpixel((1, 0)), FREE)))
 
     def test_invalid_update_leaves_last_grid_and_pose(self):
         self.feed.update_map(grid())
