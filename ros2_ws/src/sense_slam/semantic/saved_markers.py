@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 import rclpy
+from geometry_msgs.msg import Point
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -24,7 +25,7 @@ def read_objects(database):
     return data["objects"]
 
 
-def object_markers(obj):
+def object_markers(obj, *, selected=False):
     identifier = obj["id"]
     category = obj["category"]
     x, y, z = obj["map_xyz_m"]
@@ -35,18 +36,30 @@ def object_markers(obj):
     if not all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, z)):
         raise ValueError("invalid object coordinates")
 
+    height = max(z, 0.10) if selected else z
+    accent = (1.0, 0.02, 0.7) if selected else (1.0, 0.32, 0.02)
+
     def marker(namespace, kind, size, rgb):
         m = Marker()
         m.header.frame_id = "map"
         m.ns, m.id, m.type = namespace, identifier, kind
-        m.pose.position.x, m.pose.position.y, m.pose.position.z = float(x), float(y), float(z)
+        m.pose.position.x, m.pose.position.y, m.pose.position.z = float(x), float(y), float(height)
         m.pose.orientation.w = 1.0
         m.scale.x = m.scale.y = m.scale.z = size
         m.color.r, m.color.g, m.color.b = rgb
         m.color.a = 1.0
         return m
 
-    point = marker("objects", Marker.SPHERE, 0.23, (1.0, 0.32, 0.02))
+    point = marker("objects", Marker.SPHERE, 0.36 if selected else 0.23, accent)
+    markers = [point]
+    if selected:
+        ring = marker("target_ring", Marker.LINE_STRIP, 0.07, accent)
+        ring.pose.position.z = 0.12
+        ring.points = [
+            Point(x=0.52 * math.cos(i * math.tau / 48), y=0.52 * math.sin(i * math.tau / 48))
+            for i in range(49)
+        ]
+        markers.append(ring)
     # In the default top-down view, the label sits above the object's exact position.
     # A thin light outline keeps it readable across black walls and gray free space.
     labels = []
@@ -54,25 +67,32 @@ def object_markers(obj):
     for i, (dx, dy) in enumerate(offsets + [(0.0, 0.0)]):
         front = i == len(offsets)
         namespace = "labels" if front else f"outline_{i}"
-        color = (0.53, 0.13, 0.01) if front else (1.0, 1.0, 1.0)
-        label = marker(namespace, Marker.TEXT_VIEW_FACING, 0.28, color)
-        label.pose.position.x += dx - 0.38
+        fill = (0.52, 0.01, 0.30) if selected else (0.53, 0.13, 0.01)
+        color = fill if front else (1.0, 1.0, 1.0)
+        label = marker(namespace, Marker.TEXT_VIEW_FACING, 0.40 if selected else 0.28, color)
+        label.pose.position.x += dx - (0.65 if selected else 0.38)
         label.pose.position.y += dy
         label.pose.position.z += 0.20 if front else 0.18
-        label.text = f"{category.strip()} #{identifier}"
+        title = f"{category.strip()} #{identifier}"
+        label.text = f"TARGET  {title}" if selected else title
         labels.append(label)
-    return [point, *labels]
+    return [*markers, *labels]
 
 
 class SavedSemanticMarkers(Node):
     def __init__(self):
         super().__init__("saved_semantic_markers")
         database = Path(self.declare_parameter("database_path", "").value)
+        selected_id = self.declare_parameter("target_object_id", -1).value
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.publisher = self.create_publisher(MarkerArray, "/navigation/semantic_objects", qos)
+        self.target_publisher = (
+            self.create_publisher(MarkerArray, "/navigation/semantic_target", qos) if selected_id >= 0 else None
+        )
         clear = Marker(action=Marker.DELETEALL)
         clear.header.frame_id = "map"
         self.snapshot = MarkerArray(markers=[clear])
+        self.target_snapshot = MarkerArray(markers=[clear])
         try:
             objects = read_objects(database)
         except (OSError, ValueError) as exc:
@@ -82,7 +102,8 @@ class SavedSemanticMarkers(Node):
         seen = set()
         for index, obj in enumerate(objects):
             try:
-                markers = object_markers(obj)
+                selected = obj["id"] == selected_id
+                markers = object_markers(obj, selected=selected)
                 point = markers[0]
                 if point.id in seen:
                     raise ValueError(f"duplicate object id {point.id}")
@@ -90,9 +111,12 @@ class SavedSemanticMarkers(Node):
                 self.get_logger().warning(f"跳过第 {index + 1} 个语义标注。{exc}")
                 continue
             seen.add(point.id)
-            self.snapshot.markers.extend(markers)
+            destination = self.target_snapshot if selected else self.snapshot
+            destination.markers.extend(markers)
 
         self.get_logger().info(f"{database.name} 已加载 {len(seen)} 个历史语义标注。")
+        if self.target_publisher and selected_id not in seen:
+            self.get_logger().warning(f"语义地图中没有选定的目标 #{selected_id}。")
         self.publish_snapshot()
         # RViz clears displays on a simulation clock reset, even after discovery.
         if seen:
@@ -100,6 +124,8 @@ class SavedSemanticMarkers(Node):
 
     def publish_snapshot(self):
         self.publisher.publish(self.snapshot)
+        if self.target_publisher:
+            self.target_publisher.publish(self.target_snapshot)
 
 
 def main(args=None):

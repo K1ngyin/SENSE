@@ -90,9 +90,9 @@ flowchart LR
 ### 自然语言导航
 
 1. 网页提交命令和所选地图。DeepSeek 提取意图、物体和区域，板端从语义 JSON 匹配类别、别名、区域或明确指定的编号。仅查询、无匹配和待选候选阶段都停留在网页。多项匹配时，用户从候选列表确认前往哪个物体。
-2. 唯一匹配或确认候选后，Web 启动同一套定位与导航节点。在同一 DDS 域运行 `sense_semantic_goal`，等待 `/navigation/ready`、`map → base_link` 和 Nav2 服务与 Action 就绪。定位等待上限为 55 秒。
+2. 唯一匹配或确认候选后，Web 启动同一套定位与导航节点，并将目标编号交给历史语义标注节点。RViz 从独立的 `/navigation/semantic_target` 图层显示带编号的洋红色目标圆环。在同一 DDS 域运行 `sense_semantic_goal`，等待 `/navigation/ready`、`map → base_link` 和 Nav2 服务与 Action 就绪。定位等待上限为 55 秒。
 3. 目标节点调用 `/global_costmap/get_costmap`，在物体周围 0.65 m、0.85 m 和 1.05 m 三个半径上分别采样 16 个点。它过滤越界或代价值大于等于 253 的点，并检查距中心 0.12 m 的四个近邻采样点。按距离和代价排序后，最多用 `ComputePathToPose` 试算 12 个候选。路径必须成功返回且终点距候选点不超过 0.15 m。
-4. 目标节点把通过检查的停靠位姿交给 `NavigateToPose`，并在 `/navigation/semantic_goal` 发布停靠点箭头。RViz 仍显示历史语义物体与 `/plan` 路径。网页从 Nav2 反馈显示剩余距离，收到成功终态后更新为「导航成功」。
+4. 目标节点把通过检查的停靠位姿交给 `NavigateToPose`，并在 `/navigation/semantic_goal` 发布蓝色停靠点箭头。RViz 仍显示历史语义物体与 `/plan` 路径。网页从 Nav2 反馈显示剩余距离，收到成功终态后更新为「导航成功」。
 5. 网页「取消」会请求取消导航并结束会话。导航成功后保留板端 RViz，直到用户点击「结束导航会话」或关闭 RViz。自然语言会话中保留初始位姿工具，选点工具由会话配置隐藏。
 
 匹配对象的坐标用于生成周边候选，实际发送给 Nav2 的是试算通过的停靠位姿。网页分别保存查询和导航状态，便于区分目标查询失败、定位等待和路径不可达。 [Web 任务状态与取消](../../web/backend/language_navigation.py) · [ROS 目标节点](../../web/backend/semantic_goal.py)

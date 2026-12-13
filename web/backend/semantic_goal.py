@@ -146,7 +146,7 @@ class SemanticGoal(Node):
     def show_goal(self, pose):
         arrow = Marker(header=pose.header, ns="sense_goal", id=0, type=Marker.ARROW, action=Marker.ADD, pose=pose.pose)
         arrow.pose.position.z = .12
-        arrow.scale.x, arrow.scale.y, arrow.scale.z = .40, .10, .10
+        arrow.scale.x, arrow.scale.y, arrow.scale.z = .55, .14, .14
         arrow.color.r, arrow.color.g, arrow.color.b, arrow.color.a = .10, .56, 1., 1.
         self.marker.publish(arrow)
 

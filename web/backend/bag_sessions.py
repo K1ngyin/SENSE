@@ -166,6 +166,12 @@ def make_language_rviz_config(path):
     manager["Tools"] = [tool for tool in manager["Tools"] if tool["Class"] != "nav2_rviz_plugins/GoalTool"]
     config["Panels"] = [panel for panel in config["Panels"] if panel["Class"] != "nav2_rviz_plugins/Navigation 2"]
     manager["Displays"].append({
+        "Class": "rviz_default_plugins/MarkerArray", "Name": "Selected semantic target",
+        "Enabled": True, "Value": True,
+        "Topic": {"Value": "/navigation/semantic_target", "Durability Policy": "Transient Local",
+                  "Reliability Policy": "Reliable", "History Policy": "Keep Last", "Depth": 1},
+    })
+    manager["Displays"].append({
         "Class": "rviz_default_plugins/Marker", "Name": "Semantic goal", "Enabled": True, "Value": True,
         "Topic": {"Value": "/navigation/semantic_goal", "Durability Policy": "Transient Local",
                   "Reliability Policy": "Reliable", "History Policy": "Keep Last", "Depth": 1},
@@ -233,6 +239,7 @@ class Run:
     semantic_map_path: str | None = None
     recording_path: str | None = None
     selected_map: Path | None = None
+    target_object_id: int | None = None
     ros_environment: dict | None = field(default=None, repr=False)
     ros_started: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     stop: asyncio.Event = field(default_factory=asyncio.Event)
@@ -258,14 +265,14 @@ class BagSessions:
     def state(self):
         return self.run.public(not self.task.done()) if self.run else None
 
-    def start(self, mode, bag=None, *, selected_map=None):
+    def start(self, mode, bag=None, *, selected_map=None, target_object_id=None):
         if self.task and not self.task.done():
             raise ValueError("请先结束当前操作。")
         if mode in {"explore", "navigation", "language_navigation"} and not self.motion_enabled:
             raise ValueError("板端运动权限已关闭。")
         if mode == "rebuild" and not bag.can_rebuild:
             raise ValueError("该 rosbag 缺少重建地图所需的话题。")
-        self.run = Run(mode, bag, selected_map=selected_map)
+        self.run = Run(mode, bag, selected_map=selected_map, target_object_id=target_object_id)
         self.task = asyncio.create_task(self._work(self.run))
         self._update(self.run, "starting")
         return self.state()
@@ -342,6 +349,8 @@ class BagSessions:
                     config = work_dir / "navigation.rviz"
                     make_language_rviz_config(config)
                     extra.append(f"nav_rviz_config:={config}")
+                    if run.target_object_id is not None:
+                        extra.append(f"nav_target_object_id:={run.target_object_id}")
                 slam = await spawn(
                     "ros2", "launch", str(SLAM / "launch" / "sense_slam.launch.py"),
                     "navigation:=true", "nav_rviz:=true", f"database_path:={run.selected_map}",

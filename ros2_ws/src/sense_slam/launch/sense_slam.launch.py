@@ -350,6 +350,7 @@ def generate_launch_description():
                 description="Open the navigation RViz view on this machine",
             ),
             DeclareLaunchArgument("nav_rviz_config", default_value=""),
+            DeclareLaunchArgument("nav_target_object_id", default_value="-1"),
             OpaqueFunction(function=_prepare_navigation, condition=navigation),
             SetParameter(name="use_sim_time", value=True, condition=IfCondition(replay)),
             robot_description,
@@ -372,7 +373,10 @@ def generate_launch_description():
                 executable="saved_semantic_markers",
                 condition=navigation,
                 output="screen",
-                parameters=[{"database_path": ParameterValue(database_path, value_type=str)}],
+                parameters=[{
+                    "database_path": ParameterValue(database_path, value_type=str),
+                    "target_object_id": ParameterValue(LaunchConfiguration("nav_target_object_id"), value_type=int),
+                }],
             ),
             _include(
                 "sense_slam", "navigation.launch.py",

@@ -25,6 +25,21 @@ def test_load_map_and_keep_original_coordinates(tmp_path):
     assert label.type == Marker.TEXT_VIEW_FACING and label.text == "suitcase #3"
 
 
+def test_selected_landmark_has_visible_halo_and_distinct_label():
+    landmark = dict(LANDMARK, map_xyz_m=[1.0, -2.0, -0.3])
+    selected = object_markers(landmark, selected=True)
+    ordinary = object_markers(landmark)
+    ring = next(marker for marker in selected if marker.ns == "target_ring")
+    label = next(marker for marker in selected if marker.ns == "labels")
+    assert ring.type == Marker.LINE_STRIP and ring.header.frame_id == "map"
+    assert (ring.pose.position.x, ring.pose.position.y) == (1.0, -2.0)
+    assert ring.pose.position.z > 0 and selected[0].pose.position.z > 0
+    assert len(ring.points) == 49 and ring.points[0].x == pytest.approx(ring.points[-1].x)
+    assert label.text == "TARGET  suitcase #3" and label.scale.z > ordinary[-1].scale.z
+    assert selected[0].color.b > ordinary[0].color.b
+    assert all(marker.ns != "target_ring" for marker in ordinary)
+
+
 @pytest.mark.parametrize("frame,source", [("odom", "map.db"), ("map", "another.db")])
 def test_wrong_frame_or_database_is_rejected(tmp_path, frame, source):
     data = {"frame_id": frame, "slam_database": source, "objects": [LANDMARK]}

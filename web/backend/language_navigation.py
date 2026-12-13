@@ -159,7 +159,7 @@ class LanguageNavigation:
                 raise ValueError("地图在查询后发生变化，请重新发布命令。")
             if cmd.cancel.is_set():
                 return
-            self.bags.start("language_navigation", selected_map=cmd.entry["path"])
+            self.bags.start("language_navigation", selected_map=cmd.entry["path"], target_object_id=cmd.selected.id)
             run, stack = self.bags.run, self.bags.task
             cancelled = asyncio.create_task(cmd.cancel.wait())
             stopped = asyncio.create_task(run.stop.wait())
